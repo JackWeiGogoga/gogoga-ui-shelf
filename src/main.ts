@@ -14,6 +14,9 @@ import { ShelfSettingTab } from "./settings-tab";
 import { PRESETS } from "./sources";
 import { manifestToLibrary, parseManifest } from "./sources/manifest";
 import { makeStore, migrateIntoStore, type Store } from "./core/store";
+import { AddSiteModal } from "./sites/add-modal";
+import { sitesRoot } from "./sites/notes";
+import { ShotQueue, type ShotFailure } from "./sites/queue";
 import type { ComponentItem, ItemState, LibraryConfig } from "./types";
 
 type Scope = "all" | "files" | "latest" | LibraryConfig[];
@@ -26,6 +29,12 @@ export interface ShelfData {
   autoCovers: boolean;
   /** npm 包 → 它依赖的 react / react-dom（决定 esm.sh 地址，见 preview/build.ts esmUrl） */
   esmPeers: Record<string, string[]>;
+  /** 网站收藏的目录（vault 根目录下，和组件库分开放） */
+  sitesFolder: string;
+  /** 自动给缺截图的网站补图（只在电脑上） */
+  autoShots: boolean;
+  /** 截图失败的网站（笔记路径 → 原因和次数） */
+  siteFailures: Record<string, ShotFailure>;
 }
 
 const DEFAULTS: ShelfData = {
@@ -35,6 +44,9 @@ const DEFAULTS: ShelfData = {
   lastSync: 0,
   autoCovers: false,
   esmPeers: {},
+  sitesFolder: "Sites",
+  autoShots: true,
+  siteFailures: {},
 };
 
 export default class UiShelfPlugin extends Plugin {
@@ -45,10 +57,11 @@ export default class UiShelfPlugin extends Plugin {
   /** 最近一次封面生成的失败明细（排查用：eval 里读 plugin.lastCoverFailures） */
   lastCoverFailures: { key: string; error: string }[] = [];
   private memo = new Map<string, ComponentItem | null>();
+  shots!: ShotQueue;
 
   async onload(): Promise<void> {
     setLocale(getLanguage());
-    this.data = Object.assign({}, DEFAULTS, (await this.loadData()) as Partial<ShelfData> | null);
+    this.data = Object.assign({}, DEFAULTS, { siteFailures: {} }, (await this.loadData()) as Partial<ShelfData> | null);
     // 预置来源的档案一律以插件内置为准（插件升级时跟着更新，不用设置里存的旧副本）
     for (const lib of this.data.libraries) {
       const preset = PRESETS.find((x) => x.id === lib.id);
@@ -64,6 +77,20 @@ export default class UiShelfPlugin extends Plugin {
 
     this.registerMarkdownCodeBlockProcessor("ui-preview", (source, el, ctx) => {
       ctx.addChild(new PreviewBlock(el, this, source));
+    });
+
+    this.shots = new ShotQueue(this);
+    this.app.workspace.onLayoutReady(() => {
+      const inSites = (path: string) => path.startsWith(`${sitesRoot(this.data.sitesFolder)}/`);
+      this.registerEvent(this.app.metadataCache.on("changed", (f) => void (inSites(f.path) && this.shots.scan())));
+      this.registerEvent(this.app.vault.on("create", (f) => void (inSites(f.path) && this.shots.scan())));
+      this.registerEvent(this.app.vault.on("delete", (f) => void (inSites(f.path) && this.shots.scan())));
+      this.registerEvent(this.app.vault.on("rename", (f, old) => void ((inSites(f.path) || inSites(old)) && this.shots.scan())));
+      this.registerDomEvent(window, "online", () => this.shots.scan());
+      this.registerDomEvent(document, "visibilitychange", () => {
+        if (!document.hidden) this.shots.resume();
+      });
+      this.shots.scan();
     });
 
     this.registerView(GALLERY_VIEW, (leaf) => new GalleryView(leaf, this));
@@ -84,6 +111,7 @@ export default class UiShelfPlugin extends Plugin {
     this.addCommand({ id: "check-previews", name: t("cmd.checkPreviews"), callback: () => void this.checkPreviews() });
     this.addCommand({ id: "check-sources", name: t("cmd.checkSources"), callback: () => void this.checkPreviews("files") });
     this.addCommand({ id: "add-library", name: t("cmd.addLibrary"), callback: () => new AddLibraryModal(this.app, this).open() });
+    this.addCommand({ id: "add-site", name: t("cmd.addSite"), callback: () => new AddSiteModal(this.app, this, () => this.shots.scan()).open() });
     this.addCommand({ id: "open-home", name: t("cmd.openHome"), callback: () => void this.openHome() });
     this.addCommand({
       id: "rebuild-catalog",
@@ -96,6 +124,10 @@ export default class UiShelfPlugin extends Plugin {
     this.addCommand({ id: "generate-covers", name: t("cmd.covers"), callback: () => void this.covers(false, true) });
     this.addCommand({ id: "regenerate-covers", name: t("cmd.coversAll"), callback: () => void this.covers(true, true) });
     this.addSettingTab(new ShelfSettingTab(this.app, this));
+  }
+
+  onunload(): void {
+    this.shots?.stop();
   }
 
   async save(): Promise<void> {

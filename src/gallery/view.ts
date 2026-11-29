@@ -1,9 +1,11 @@
-import { TextFileView, TFile, type WorkspaceLeaf } from "obsidian";
+import { TextFileView, TFile, type Events, type WorkspaceLeaf } from "obsidian";
 import { locale, t } from "../i18n";
 import { icon } from "../icon";
 import { VOCABULARY } from "../core/tags";
 import { PreviewBlock } from "../preview/block";
 import type UiShelfPlugin from "../main";
+import { SITES_CHANGED } from "../sites/queue";
+import { SitesPane } from "./sites";
 
 export const GALLERY_VIEW = "ui-shelf-gallery";
 /** 画廊文件的扩展名。文件内容是这个画廊的筛选和明暗（JSON），可以建多个当「保存的筛选」 */
@@ -11,6 +13,7 @@ export const GALLERY_EXT = "uishelf";
 
 type Theme = "auto" | "light" | "dark";
 type Layout = "grid" | "list";
+type Mode = "components" | "sites";
 
 interface Entry {
   key: string;
@@ -37,6 +40,10 @@ interface State {
   theme: Theme;
   /** 网格（缩略卡片，点开看详情）还是单列大图 */
   view: Layout;
+  /** 看组件还是收藏的网站 */
+  mode: Mode;
+  /** 网站按标签筛选（完整标签，如 ui/style/minimal） */
+  siteTag: string;
 }
 
 const PAGE = 24;
@@ -45,7 +52,7 @@ const TILE_WIDTH = 600;
 /** 网格里一次最多同时开始加载几个预览，其余排队 */
 const MOUNT_BATCH = 3;
 
-export const DEFAULT_STATE: State = { query: "", lib: "", type: "", freeOnly: false, theme: "auto", view: "grid" };
+export const DEFAULT_STATE: State = { query: "", lib: "", type: "", freeOnly: false, theme: "auto", view: "grid", mode: "components", siteTag: "" };
 
 /** frontmatter 里的值转字符串：只认字符串 / 数字，其他（日期被 YAML 解析成对象等）用后备值 */
 const str = (v: unknown, fallback: string): string => (typeof v === "string" || typeof v === "number" ? String(v) : fallback);
@@ -86,12 +93,31 @@ export class GalleryView extends TextFileView {
   private drawerEl: HTMLElement | null = null;
   private scrimEl: HTMLElement | null = null;
   private drawerBlock: PreviewBlock | null = null;
+  private sites: SitesPane;
+  /** 刚收藏、笔记缓存还没好的网站：下次刷新时打开它 */
+  private wantPeek = "";
 
   constructor(
     leaf: WorkspaceLeaf,
     private plugin: UiShelfPlugin,
   ) {
     super(leaf);
+    this.sites = new SitesPane({
+      app: this.app,
+      plugin,
+      query: () => this.state.query,
+      tag: () => this.state.siteTag,
+      setTag: (siteTag) => this.update({ siteTag }),
+      facet: (parent, heading, rows, active, total, pick) => this.renderFacet(parent, heading, rows, active, pick, total),
+      drawer: (index, total, note) => this.openDrawer(index, total, () => this.openPath(note)),
+      open: (path) => this.openPeek(path),
+      reveal: (path) => {
+        // 刚收藏的网站可能被当前筛选挡住：先清掉筛选
+        this.update({ query: "", siteTag: "" });
+        this.wantPeek = this.sites.filtered.some((x) => x.path === path) ? "" : path;
+        this.openPeek(path);
+      },
+    });
   }
 
   getViewType(): string {
@@ -123,8 +149,11 @@ export class GalleryView extends TextFileView {
       ...pick("freeOnly", (v) => typeof v === "boolean"),
       ...pick("theme", (v) => v === "auto" || v === "light" || v === "dark"),
       ...pick("view", (v) => v === "grid" || v === "list"),
+      ...pick("mode", (v) => v === "components" || v === "sites"),
+      ...pick("siteTag", isStr),
     };
     if (!this.listEl) return;
+    this.sites.load();
     this.applyTheme();
     this.renderSide();
     this.renderList();
@@ -183,9 +212,21 @@ export class GalleryView extends TextFileView {
     });
     this.registerEvent(this.app.workspace.on("css-change", () => this.applyTheme()));
     this.registerEvent(this.app.metadataCache.on("resolved", () => this.scheduleReload()));
+    this.registerEvent((this.app.workspace as Events).on(SITES_CHANGED, () => this.reloadSites()));
+    // 点卡片后焦点不一定在画廊里（Obsidian 会收回 body），所以听整个窗口的粘贴，再确认就是给这个抽屉的
+    this.registerDomEvent(this.contentEl.doc, "paste", (e) => {
+      const to = e.target instanceof HTMLElement ? e.target : null;
+      if (this.state.mode !== "sites" || !this.peekKey || this.app.workspace.getActiveViewOfType(GalleryView) !== this) return;
+      if (to?.closest("input, textarea, [contenteditable='true'], .modal-container") || this.contentEl.doc.querySelector(".modal-container")) return;
+      if (this.sites.paste(e, this.peekKey)) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+    }, true);
 
     this.applyTheme();
     this.loadEntries();
+    this.sites.load();
     this.renderSide();
     this.renderList();
     void this.loadDescriptions();
@@ -204,6 +245,31 @@ export class GalleryView extends TextFileView {
 
   // ── 数据
 
+  /** 网站笔记或截图状态变了：重画网站页，抽屉停在原来那个网站上 */
+  private reloadSites(): void {
+    this.sites.load();
+    if (this.state.mode !== "sites") return;
+    const main = this.listEl.parentElement;
+    const top = main?.scrollTop ?? 0;
+    const drawerTop = this.drawerEl?.querySelector(".usg-drawer-body")?.scrollTop ?? 0;
+    const key = this.peekKey;
+    // 正在搜索框里打字（尤其是输入法选字）时别重建侧栏，会把没提交的字弄丢
+    if (this.searchEl?.ownerDocument.activeElement !== this.searchEl) this.renderSideCounts();
+    this.renderList();
+    if (main) main.scrollTop = top;
+    if (this.wantPeek && this.sites.filtered.some((x) => x.path === this.wantPeek)) {
+      const path = this.wantPeek;
+      this.wantPeek = "";
+      this.openPeek(path);
+      return;
+    }
+    // 抽屉里这个网站没变就不重画，免得把用户切到的那张图切回第一张
+    if (!key || !this.peekKey || !this.sites.peekChanged(key)) return;
+    this.sites.renderPeek(key);
+    const body = this.drawerEl?.querySelector(".usg-drawer-body");
+    if (body) body.scrollTop = drawerTop;
+  }
+
   private reloadTimer = 0;
   /** 同步写完笔记后 metadataCache 会多次 resolved：合并成一次刷新，且只在组件数变了时重画 */
   private scheduleReload(): void {
@@ -212,8 +278,10 @@ export class GalleryView extends TextFileView {
       const before = this.entries.map((e) => e.key).join();
       this.loadEntries();
       if (this.entries.map((e) => e.key).join() === before) return;
-      this.renderSide();
-      this.renderList();
+      if (this.state.mode === "components") {
+        this.renderSide();
+        this.renderList();
+      }
       void this.loadDescriptions();
     }, 1500);
   }
@@ -299,11 +367,22 @@ export class GalleryView extends TextFileView {
     head.createDiv({ cls: "usg-brand-name", text: "UI Shelf" });
     this.renderThemeSwitch(head);
 
+    const modes = el.createDiv({ cls: "usg-modes" });
+    for (const [mode, label] of [["components", t("gallery.components")], ["sites", t("gallery.sites")]] as [Mode, string][]) {
+      const b = modes.createEl("button", { cls: "usg-layout-btn", text: label });
+      b.toggleClass("is-active", this.state.mode === mode);
+      b.addEventListener("click", () => {
+        if (this.state.mode === mode) return;
+        this.closePeek();
+        this.update({ mode, query: "" });
+      });
+    }
+
     const search = el.createDiv({ cls: "usg-search" });
     icon(search.createSpan({ cls: "usg-search-icon" }), "search");
     this.searchEl = search.createEl("input", {
       type: "search",
-      attr: { placeholder: t("gallery.search"), spellcheck: "false" },
+      attr: { placeholder: this.state.mode === "sites" ? t("sites.search") : t("gallery.search"), spellcheck: "false" },
     });
     this.searchEl.value = this.state.query;
     search.createSpan({ cls: "usg-kbd", text: "/" });
@@ -312,6 +391,11 @@ export class GalleryView extends TextFileView {
       window.clearTimeout(timer);
       timer = window.setTimeout(() => this.setQuery(this.searchEl.value), 120);
     });
+
+    if (this.state.mode === "sites") {
+      this.sites.renderSide(el);
+      return;
+    }
 
     const free = el.createEl("label", { cls: "usg-toggle" });
     const box = free.createEl("input", { type: "checkbox" });
@@ -387,6 +471,7 @@ export class GalleryView extends TextFileView {
     rows: { id: string; label: string; n: number }[],
     active: string,
     pick: (id: string) => void,
+    all?: number,
   ): void {
     const box = parent.createDiv({ cls: "usg-facet" });
     box.createDiv({ cls: "usg-facet-head", text: heading });
@@ -400,12 +485,13 @@ export class GalleryView extends TextFileView {
       b.createSpan({ cls: "usg-facet-n", text: String(n) });
       b.addEventListener("click", () => pick(active === id ? "" : id));
     };
-    row("", t("gallery.all"), heading === t("gallery.types") ? this.entries.filter((e) => this.matches(e, "type")).length : total);
+    row("", t("gallery.all"), all ?? (heading === t("gallery.types") ? this.entries.filter((e) => this.matches(e, "type")).length : total));
     for (const r of rows) row(r.id, r.label, r.n);
   }
 
   private setQuery(q: string): void {
     this.state.query = q.trim();
+    this.sites.load();
     this.renderSideCounts();
     this.renderList();
     this.requestSave();
@@ -426,6 +512,8 @@ export class GalleryView extends TextFileView {
 
   private update(patch: Partial<State>): void {
     this.state = { ...this.state, ...patch };
+    this.sites.load();
+    if ("query" in patch && this.searchEl) this.searchEl.value = this.state.query;
     this.renderSideCounts();
     this.renderList();
     this.listEl.parentElement?.scrollTo({ top: 0 });
@@ -460,8 +548,13 @@ export class GalleryView extends TextFileView {
     this.mountTimer = 0;
     this.listEl.empty();
     this.gridEl = null;
-    const grid = this.state.view === "grid";
+    const grid = this.state.view === "grid" || this.state.mode === "sites";
     this.listEl.toggleClass("is-grid", grid);
+    if (this.state.mode === "sites") {
+      if (this.peekKey && !this.sites.filtered.some((x) => x.path === this.peekKey)) this.closePeek();
+      this.sites.renderList(this.listEl, this.peekKey);
+      return;
+    }
 
     this.filtered = this.entries.filter((e) => this.matches(e));
     if (this.peekKey && !this.filtered.some((e) => e.key === this.peekKey)) this.closePeek();
@@ -643,17 +736,24 @@ export class GalleryView extends TextFileView {
   // ── 详情抽屉（网格视图）
 
   private openPeek(key: string): void {
+    const site = this.state.mode === "sites";
     const e = this.filtered.find((x) => x.key === key);
-    if (!e) return;
+    if (site ? !this.sites.filtered.some((x) => x.path === key) : !e) return;
     this.peekKey = key;
     this.listEl.querySelectorAll(".usg-tile").forEach((x) => x.toggleClass("is-peek", (x as HTMLElement).dataset.key === key));
     this.listEl.querySelector(`.usg-tile[data-key="${CSS.escape(key)}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    if (site) this.sites.renderPeek(key);
+    else if (e) this.renderPeek(e);
+    this.drawerEl?.focus({ preventScroll: true });
+  }
 
+  /** 右侧抽屉的框架（上一个 / 下一个、位置、打开笔记、关闭），返回放内容的容器 */
+  private openDrawer(i: number, total: number, openNote: () => void): HTMLElement {
     if (!this.drawerEl) {
       this.scrimEl = this.contentEl.createDiv({ cls: "usg-scrim" });
       this.scrimEl.addEventListener("click", () => this.closePeek());
       this.drawerEl = this.contentEl.createDiv({ cls: "usg-drawer", attr: { role: "dialog", tabindex: "-1" } });
-      requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => {
         this.scrimEl?.addClass("is-open");
         this.drawerEl?.addClass("is-open");
       });
@@ -663,26 +763,27 @@ export class GalleryView extends TextFileView {
     this.drawerBlock = null;
     d.empty();
 
-    const i = this.filtered.indexOf(e);
     const bar = d.createDiv({ cls: "usg-drawer-bar" });
     const btn = (name: string, label: string, run: () => void, disabled = false) => {
       const b = bar.createEl("button", { cls: "usg-icon-btn", attr: { "aria-label": label } });
       icon(b, name);
       b.disabled = disabled;
       b.addEventListener("click", run);
-      return b;
     };
     btn("chevron-up", t("gallery.prev"), () => this.stepPeek(-1), i <= 0);
-    btn("chevron-down", t("gallery.next"), () => this.stepPeek(1), i >= this.filtered.length - 1);
-    bar.createSpan({ cls: "usg-drawer-pos", text: `${i + 1} / ${this.filtered.length}` });
+    btn("chevron-down", t("gallery.next"), () => this.stepPeek(1), i >= total - 1);
+    bar.createSpan({ cls: "usg-drawer-pos", text: `${i + 1} / ${total}` });
     bar.createDiv({ cls: "usg-grow" });
     const note = bar.createEl("button", { cls: "usg-ghost" });
     icon(note.createSpan(), "file-text");
     note.createSpan({ text: t("gallery.openNote") });
-    note.addEventListener("click", () => this.openNote(e));
+    note.addEventListener("click", openNote);
     btn("x", t("gallery.close"), () => this.closePeek());
+    return d.createDiv({ cls: "usg-drawer-body" });
+  }
 
-    const body = d.createDiv({ cls: "usg-drawer-body" });
+  private renderPeek(e: Entry): void {
+    const body = this.openDrawer(this.filtered.indexOf(e), this.filtered.length, () => this.openNote(e));
     const head = body.createDiv({ cls: "usg-drawer-head" });
     head.createDiv({ cls: "usg-drawer-title", text: e.title });
     head.createDiv({ cls: "usg-desc", text: e.description });
@@ -704,10 +805,14 @@ export class GalleryView extends TextFileView {
     });
     this.drawerBlock = block;
     this.addChild(block);
-    d.focus({ preventScroll: true });
   }
 
   private stepPeek(dir: number): void {
+    if (this.state.mode === "sites") {
+      const next = this.sites.filtered[this.sites.filtered.findIndex((x) => x.path === this.peekKey) + dir];
+      if (next) this.openPeek(next.path);
+      return;
+    }
     const i = this.filtered.findIndex((x) => x.key === this.peekKey);
     const next = this.filtered[i + dir];
     if (!next) return;
@@ -729,7 +834,11 @@ export class GalleryView extends TextFileView {
 
   /** 在新标签页打开笔记，画廊留在原处 */
   private openNote(e: Entry): void {
-    const file = this.app.vault.getAbstractFileByPath(e.path);
+    this.openPath(e.path);
+  }
+
+  private openPath(path: string): void {
+    const file = this.app.vault.getAbstractFileByPath(path);
     if (file instanceof TFile) void this.app.workspace.getLeaf("tab").openFile(file);
   }
 }

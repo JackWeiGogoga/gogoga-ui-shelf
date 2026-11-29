@@ -982,5 +982,158 @@
 .ui-shelf-code-where { display: flex; align-items: center; gap: 8px; flex: none; padding: 6px 16px; border-top: 1px solid var(--background-modifier-border); color: var(--text-faint); font-size: var(--font-ui-smaller); }
 .ui-shelf-code-where code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: inherit; }
 
+/* 给网站截图的网页：在视口里、垫在界面下面。透明度不能是 0：
+   Chromium 会当它完全看不见、不再画新的一帧，截图就一直等到超时（实测 0 必超时，0.01 正常） */
+.ui-shelf-site-stage {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: -1;
+  width: 1440px;
+  height: 900px;
+  opacity: 0.01;
+  pointer-events: none;
+}
+.ui-shelf-site-stage webview {
+  display: flex;
+  width: 100%;
+  height: 100%;
+}
+
+/* 网站收藏 */
+.usg-modes {
+  display: flex;
+  flex: none;
+  padding: 2px;
+  border: 1px solid var(--usg-border);
+  border-radius: 9px;
+  background: var(--usg-input);
+}
+.ui-shelf-gallery .usg-modes .usg-layout-btn {
+  flex: 1;
+  justify-content: center;
+}
+.ui-shelf-gallery .usg-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  padding: 6px 12px;
+  border-radius: 9px;
+  background: var(--usg-text);
+  color: var(--usg-bg);
+  font-size: 12.5px;
+}
+.usg-add > span:first-child {
+  display: flex;
+}
+.usg-add svg {
+  width: 14px;
+  height: 14px;
+}
+.usg-tile.usg-site {
+  padding: 10px 10px 14px;
+  cursor: pointer;
+}
+.usg-site .usg-well {
+  aspect-ratio: 16 / 10;
+  margin: 0 0 12px;
+}
+/* 盖过上面 .usg-well > div 的绝对定位 */
+.usg-shot > img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+.usg-site-body {
+  padding: 0 6px;
+}
+.usg-site .usg-num {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.usg-site .usg-desc {
+  min-height: 0;
+}
+.usg-site .usg-tile-types {
+  margin: 6px 0 0;
+}
+.usg-shot-status {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 16px;
+  overflow-wrap: anywhere;
+  color: var(--usg-muted);
+  font-size: 12.5px;
+  text-align: center;
+}
+.usg-spin {
+  display: flex;
+  animation: usg-spin 1.2s linear infinite;
+}
+@keyframes usg-spin {
+  to { transform: rotate(360deg); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .usg-spin { animation: none; }
+}
+.usg-site-url {
+  overflow-wrap: anywhere;
+  color: var(--usg-accent);
+  font-size: 13px;
+}
+.usg-site-like {
+  color: var(--usg-text);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.usg-shot-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.usg-shot-bar .usg-layout {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--usg-border);
+  border-radius: 9px;
+  background: var(--usg-input);
+}
+.ui-shelf-gallery .usg-add-img {
+  margin: 0 0 0 auto;
+}
+.usg-shot-stage {
+  overflow: hidden;
+  min-height: 160px;
+  border: 1px solid var(--usg-border);
+  border-radius: 12px;
+  background: var(--usg-card);
+}
+.usg-shot-stage img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.usg-shot-stage.is-mobile img {
+  max-width: 390px;
+  margin: 0 auto;
+}
+.usg-shot-stage .usg-shot-status {
+  min-height: 240px;
+}
+.ui-shelf-site-input {
+  width: min(320px, 60vw);
+}
+
 /* 抽屉里预览的操作按钮常显 */
 .usg-drawer .ui-shelf-float { opacity: 1; }

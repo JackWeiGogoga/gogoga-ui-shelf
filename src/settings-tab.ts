@@ -12,6 +12,7 @@ import { AddLibraryModal } from "./add-modal";
 import { t } from "./i18n";
 import type UiShelfPlugin from "./main";
 import { PRESETS } from "./sources";
+import { clipperTemplate } from "./sites/clipper";
 import type { LibraryConfig } from "./types";
 
 /**
@@ -22,7 +23,7 @@ function declarative(): boolean {
   return "getControlValue" in PluginSettingTab.prototype;
 }
 
-type Key = "rootFolder" | "autoCovers";
+type Key = "rootFolder" | "autoCovers" | "sitesFolder" | "autoShots";
 
 export class ShelfSettingTab extends PluginSettingTab {
   /** 来源文件声明的库：要读磁盘，异步取好缓存在这里，取到后刷新一次 */
@@ -73,7 +74,10 @@ export class ShelfSettingTab extends PluginSettingTab {
     const data = this.plugin.data;
     if ((key as Key) === "rootFolder") data.rootFolder = normalizePath(String(value).trim() || "UI Shelf");
     else if ((key as Key) === "autoCovers") data.autoCovers = Boolean(value);
+    else if ((key as Key) === "sitesFolder") data.sitesFolder = normalizePath(String(value).trim() || "Sites");
+    else if ((key as Key) === "autoShots") data.autoShots = Boolean(value);
     await this.plugin.save();
+    if ((key as Key) === "sitesFolder" || (key as Key) === "autoShots") this.plugin.shots.scan();
   }
 
   getSettingDefinitions(): SettingDefinitionItem[] {
@@ -126,6 +130,27 @@ export class ShelfSettingTab extends PluginSettingTab {
             },
           },
           { name: t("settings.autoCovers"), desc: t("settings.autoCoversDesc"), control: { type: "toggle", key: "autoCovers" } },
+        ],
+      },
+      {
+        type: "group",
+        heading: t("settings.sites"),
+        items: [
+          { name: t("settings.sitesFolder"), desc: t("settings.sitesFolderDesc"), control: { type: "text", key: "sitesFolder", placeholder: "Sites" } },
+          { name: t("settings.autoShots"), desc: t("settings.autoShotsDesc"), control: { type: "toggle", key: "autoShots" } },
+          {
+            name: t("settings.clipper"),
+            desc: t("settings.clipperDesc"),
+            aliases: ["Web Clipper"],
+            render: (setting) => {
+              setting.addButton((b) =>
+                b.setButtonText(t("settings.clipperCopy")).onClick(async () => {
+                  await navigator.clipboard.writeText(clipperTemplate(data.sitesFolder));
+                  new Notice(t("notice.copied"));
+                }),
+              );
+            },
+          },
         ],
       },
       {

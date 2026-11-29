@@ -3,13 +3,14 @@
  *
  * 标签是三维层级标签：ui/type/…（它是什么）、ui/scene/…（用在哪）、ui/motion/…（怎么动）。
  * 第四维 ui/style/… 是主观判断，词表里列出可选值，但规则不自动打。
+ * 第五维 ui/page/… 给收藏的网站用（这是什么页面），也是手动打；style / motion 和组件通用。
  *
  * 规则只在组件首次入库时运行；之后用户改过的标签同步永不覆盖。
  * 值统一用英文 kebab-case（和 registry 的 slug 一致，agent 好匹配），
  * 中文释义和同义词写进词表笔记，人和 agent 都能按中文找到对应值。
  */
 
-export type Dimension = "type" | "scene" | "motion" | "style";
+export type Dimension = "type" | "scene" | "motion" | "style" | "page";
 
 export interface TagDef {
   dim: Dimension;
@@ -91,6 +92,15 @@ export const VOCABULARY: TagDef[] = [
   d("style", "glass", "Glass", "玻璃", [], ["毛玻璃"]),
   d("style", "gradient", "Gradient", "渐变", [], ["炫彩"]),
   d("style", "dense", "Dense", "紧凑", [], ["信息密集"]),
+
+  // ── page：收藏的网站是什么页面，手动打
+  d("page", "landing", "Landing page", "官网", [], ["落地页", "产品首页"]),
+  d("page", "portfolio", "Portfolio", "作品集", [], ["个人网站", "工作室"]),
+  d("page", "app", "App / dashboard", "后台", [], ["应用界面", "控制台", "仪表盘"]),
+  d("page", "editorial", "Editorial / blog", "内容", [], ["博客", "杂志", "专题"]),
+  d("page", "shop", "Shop", "电商", [], ["商店", "商品页"]),
+  d("page", "docs", "Docs", "文档", [], ["帮助中心"]),
+  d("page", "experiment", "Experiment", "实验", [], ["互动", "创意", "WebGL"]),
 ];
 
 export const DIMENSION_LABEL: Record<Dimension, { en: string; zh: string }> = {
@@ -98,6 +108,7 @@ export const DIMENSION_LABEL: Record<Dimension, { en: string; zh: string }> = {
   scene: { en: "Scene — where it is used", zh: "场景：用在哪里" },
   motion: { en: "Motion — how it moves", zh: "动效：怎么动" },
   style: { en: "Style — how it looks (tag by hand)", zh: "风格：长什么样（手动打）" },
+  page: { en: "Page — what kind of site it is (saved websites, tag by hand)", zh: "页面：是什么网站（给收藏的网站用，手动打）" },
 };
 
 export function tagOf(def: TagDef): string {

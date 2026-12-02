@@ -6,10 +6,11 @@
  * - css：任意一个 @font-face 样式表的地址
  * - file：一个字体文件的地址（GitHub 上的会换成 jsDelivr，才能跨域加载）
  * - link：只有官网 / 下载页（不许再分发、或者找不到在线版本的），看样张图
+ * - local：系统自带 / 自己装的字体（苹方、微软雅黑…），装了就直接用，没装看样张图
  */
 import { requestUrl } from "obsidian";
 
-export type FontSource = "fontsource" | "zeoseven" | "css" | "file" | "link";
+export type FontSource = "fontsource" | "zeoseven" | "css" | "file" | "link" | "local";
 export type Category = "sans" | "serif" | "mono" | "display" | "handwriting" | "";
 /** 能不能商用：yes 可以、no 不行（只收藏欣赏）、空 = 没确认，自己看授权 */
 export type Commercial = "yes" | "no" | "";
@@ -39,6 +40,7 @@ export type Parsed =
   | { source: "zeoseven"; id: string }
   | { source: "css" | "file"; url: string; page: string }
   | { source: "link"; url: string }
+  | { source: "local"; name: string }
   | { source: "name"; name: string };
 
 const FONT_EXT = /\.(woff2?|ttf|otf)$/i;
@@ -80,6 +82,8 @@ export function parseInput(input: string): Parsed | null {
   const s = input.trim();
   if (!s) return null;
   const looksUrl = /^https?:\/\//i.test(s) || /^[\w-]+(\.[\w-]+)+\//.test(s);
+  const local = /^local:\s*(.+)$/i.exec(s);
+  if (local) return { source: "local", name: local[1].trim() };
   if (!looksUrl) return { source: "name", name: s };
   let u: URL;
   try {
@@ -93,8 +97,8 @@ export function parseInput(input: string): Parsed | null {
   if (host === "fonts.google.com" && (m = /^\/specimen\/([^/]+)/.exec(path))) return { source: "fontsource", id: slug(m[1].replace(/\+/g, " ")) };
   if (host === "fontsource.org" && (m = /^\/fonts\/([^/]+)/.exec(path))) return { source: "fontsource", id: slug(m[1]) };
   if (host === "cdn.jsdelivr.net" && (m = /^\/fontsource\/(?:fonts|css)\/(?:@fontsource\/)?([^@/]+)/.exec(path))) return { source: "fontsource", id: m[1] };
-  if (host === "fonts.zeoseven.com" && (m = /^\/items\/(\d+)/.exec(path))) return { source: "zeoseven", id: m[1] };
-  if (host === "fontsapi.zeoseven.com" && (m = /^\/(\d+)\//.exec(path))) return { source: "zeoseven", id: m[1] };
+  if (host === "fonts.zeoseven.com" && (m = /^\/items\/([\w-]+)/.exec(path))) return { source: "zeoseven", id: m[1] };
+  if (host === "fontsapi.zeoseven.com" && (m = /^\/([\w-]+)\//.exec(path))) return { source: "zeoseven", id: m[1] };
   const cdn = githubToCdn(u);
   const url = cdn ?? u.href;
   if (/\.css$/i.test(u.pathname)) return { source: "css", url, page: cdn ? githubRepo(u.href) : "" };
@@ -193,8 +197,14 @@ export function parseZeoseven(id: string, html: string): FontInfo {
     }
   }
   if (!title) throw new Error("zeoseven-parse");
-  // 语种在页面正文的标签里（简体中文 / 拉丁字母 …）
-  const scripts = scriptsOf(["简体中文", "繁体中文", "日文", "韩文", "拉丁字母", "西里尔字母", "希腊"].filter((x) => html.includes(`>${x}`) || html.includes(` ${x}`)));
+  const plainAll = html.replace(/<[^>]+>/g, "|");
+  // 页面上逐项写了「商业使用：允许 / 禁止」，比只看授权名准（「作者声明」这种也能判断）
+  const at = plainAll.indexOf("商业使用");
+  const verdict = at >= 0 ? /(允许|禁止)/.exec(plainAll.slice(at, at + 400))?.[1] : undefined;
+  // 语种在「N 种字重」后面那一行（简体中文 / 拉丁字母 …）；只看这一段，页面下方「随机推荐」里别的字体不算
+  const head = plainAll.indexOf("种字重");
+  const seg = head >= 0 ? plainAll.slice(head, head + 400).split("载入")[0] : "";
+  const scripts = scriptsOf(["简体中文", "繁体中文", "日文", "韩文", "拉丁字母", "西里尔字母", "希腊"].filter((x) => seg.includes(x)));
   return {
     title,
     family,
@@ -206,11 +216,26 @@ export function parseZeoseven(id: string, html: string): FontInfo {
     licenseUrl: licenseUrl(license),
     designer,
     category: categoryOf(kind),
-    scripts: scripts.length ? scripts : ["zh"],
+    scripts: scripts.length ? scripts : guessScripts(title),
     weights,
-    commercial: commercialOf(license),
+    commercial: verdict === "允许" ? "yes" : verdict === "禁止" ? "no" : commercialOf(license),
   };
 }
+
+/** 这台电脑上装没装这个字体：和几种后备字体比宽度，有一种不同就是装了 */
+export function hasLocalFont(family: string): boolean {
+  const ctx = createEl("canvas").getContext("2d");
+  if (!ctx) return false;
+  const text = "mmmmmmmmmmlliWwQq永和九年，暮春之初";
+  return ["monospace", "serif", "sans-serif"].some((base) => {
+    ctx.font = `72px ${base}`;
+    const w = ctx.measureText(text).width;
+    ctx.font = `72px "${family}", ${base}`;
+    return ctx.measureText(text).width !== w;
+  });
+}
+
+const localInfo = (name: string): FontInfo => ({ title: name, family: name, source: "local", fontId: "", fontUrl: "", homepage: "", license: "", licenseUrl: "", designer: "", category: "", scripts: guessScripts(name), weights: [], commercial: "" });
 
 /** 网页标题（link 来源取个名字用） */
 const pageTitle = (html: string): string => decode(/<title[^>]*>([^<]*)</i.exec(html)?.[1] ?? "").replace(/\s+/g, " ").trim();
@@ -239,7 +264,16 @@ export const familyIn = (css: string): string => /font-family\s*:\s*(['"]?)([^;'
 /** 读出字体信息（收藏时用）。name 是用户自己填的名字，可以空 */
 export async function fetchInfo(p: Parsed, name = ""): Promise<FontInfo> {
   const blank = (source: FontSource): FontInfo => ({ title: name, family: name, source, fontId: "", fontUrl: "", homepage: "", license: "", licenseUrl: "", designer: "", category: "", scripts: [], weights: [], commercial: "" });
-  if (p.source === "name") return fetchInfo({ source: "fontsource", id: slug(p.name) }, name);
+  if (p.source === "local") return { ...localInfo(p.name), title: name || p.name };
+  if (p.source === "name") {
+    try {
+      return await fetchInfo({ source: "fontsource", id: slug(p.name) }, name);
+    } catch (e) {
+      // Fontsource 上没有，但这台电脑装了：当本机字体收藏
+      if ((e as Error).message.startsWith("not-found:") && hasLocalFont(p.name)) return { ...localInfo(p.name), title: name || p.name };
+      throw e;
+    }
+  }
   if (p.source === "fontsource") {
     const d = await fontsourceMeta(p.id);
     const license = typeof d.license === "string" ? d.license : d.license?.type ?? "";
@@ -332,7 +366,18 @@ export async function fetchCss(f: FontRef): Promise<string | null> {
   }
   if (f.source === "zeoseven") {
     const url = `https://fontsapi.zeoseven.com/${f.fontId}/main/result.css`;
-    return absolutize(await getText(url), url);
+    try {
+      const css = await getText(url);
+      if (!/@font-face/i.test(css)) throw new Error("no-font-face");
+      return absolutize(css, url);
+    } catch (e) {
+      // 有些字体 ZeoSeven 页面上写了地址、实际没有（如 /items/a/ 的 Poppins）：按名字到 Fontsource 再找一次
+      if (f.family) {
+        const alt = await fetchCss({ ...f, source: "fontsource", fontId: slug(f.family) }).catch(() => null);
+        if (alt) return alt;
+      }
+      throw e;
+    }
   }
   if (f.source === "css" && f.fontUrl) return absolutize(await getText(f.fontUrl), f.fontUrl);
   if (f.source === "file" && f.fontUrl) return `@font-face{font-family:"${f.family || "font"}";font-display:swap;src:url("${f.fontUrl}") format("${formatOf(f.fontUrl)}");}`;
@@ -343,6 +388,7 @@ export async function fetchCss(f: FontRef): Promise<string | null> {
 export function snippet(f: FontRef): string {
   const fam = `font-family: "${f.family}";`;
   if (f.source === "fontsource") return `@import url("https://cdn.jsdelivr.net/fontsource/css/${f.fontId}@latest/index.css");\n/* 其他字重：把 index.css 换成 700.css 等 */\n${fam}`;
+  if (f.source === "local") return `${fam.replace(";", ", sans-serif;")}\n/* 系统自带 / 本机安装的字体，不用引入；不能打包进项目分发 */`;
   if (f.source === "zeoseven") return `@import url("https://fontsapi.zeoseven.com/${f.fontId}/main/result.css");\n${fam}`;
   if (f.source === "css") return `@import url("${f.fontUrl}");\n${fam}`;
   if (f.source === "file") return `@font-face {\n  font-family: "${f.family}";\n  src: url("${f.fontUrl}") format("${formatOf(f.fontUrl)}");\n  font-display: swap;\n}\n${fam}`;

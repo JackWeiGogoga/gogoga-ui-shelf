@@ -7,7 +7,7 @@
  * - 中文字体是切成小块的（unicode-range），只下载页面上用到的字
  */
 import type { Store } from "../core/store";
-import { aliasCss, fetchCss, type FontRef } from "./sources";
+import { aliasCss, fetchCss, hasLocalFont, type FontRef } from "./sources";
 
 const hash = (s: string): string => {
   let h = 5381;
@@ -86,15 +86,19 @@ export class FontLoader {
 
   /** 能不能在线加载（只有链接的不能） */
   static loadable(f: FontRef): boolean {
-    return f.source !== "link" && (f.source === "fontsource" || f.source === "zeoseven" ? !!f.fontId : !!f.fontUrl);
+    if (f.source === "link") return false;
+    if (f.source === "local") return !!f.family;
+    return f.source === "fontsource" || f.source === "zeoseven" ? !!f.fontId : !!f.fontUrl;
   }
 
   /**
    * 把字体注册进 doc 并等 text 用到的字加载好。成功返回别名（CSS 里直接用），失败返回 null。
    * weight 不传 = 400。
    */
-  async ensure(doc: Document, f: FontRef, text: string, weight = 400, timeout = 20000): Promise<string | null> {
+  async ensure(doc: Document, f: FontRef, text: string, weight = 400, timeout = 60000): Promise<string | null> {
     if (!FontLoader.loadable(f)) return null;
+    // 本机字体：装了就直接用原名，没装返回 null（显示样张图）
+    if (f.source === "local") return hasLocalFont(f.family) ? f.family : null;
     let css: string | null;
     try {
       css = await this.load(f);

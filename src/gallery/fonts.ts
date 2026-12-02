@@ -1,4 +1,4 @@
-import { Menu, Notice, TFile } from "obsidian";
+import { Menu, Notice, Platform, TFile } from "obsidian";
 import { t } from "../i18n";
 import { icon } from "../icon";
 import { AddFontModal } from "../fonts/add-modal";
@@ -169,7 +169,8 @@ export class FontsPane {
       if (meta) body.createDiv({ cls: "usg-tile-types", text: meta });
       if (f.like) body.createDiv({ cls: "usg-desc", text: f.like });
       tile.addEventListener("click", () => this.host.open(f.path));
-      if (FontLoader.loadable(f)) this.observer.observe(tile);
+      // 手机上有封面就只显示封面，不联网加载字体（不拖慢打开速度、不费流量）；点开抽屉才加载
+      if (FontLoader.loadable(f) && !(Platform.isMobile && img)) this.observer.observe(tile);
     }
   }
 
@@ -199,7 +200,8 @@ export class FontsPane {
     }
     sample.style.fontFamily = `"${alias}"`;
     tile.addClass("is-live");
-    if (!f.cover && !f.coverUrl && this.host.plugin.data.autoSpecimen) void this.specimen(f, alias, tile.doc);
+    // 样张只在电脑上画：手机上写进库还要同步回去，交给电脑做
+    if (!f.cover && !f.coverUrl && this.host.plugin.data.autoSpecimen && !Platform.isMobile) void this.specimen(f, alias, tile.doc);
   }
 
   private async specimen(f: Font, alias: string, doc: Document): Promise<void> {

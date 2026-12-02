@@ -15,7 +15,7 @@ export interface Font extends FontInfo {
   coverUrl: string;
 }
 
-const SOURCES: FontSource[] = ["fontsource", "zeoseven", "css", "file", "link"];
+const SOURCES: FontSource[] = ["fontsource", "zeoseven", "css", "file", "link", "local"];
 
 const str = (v: unknown): string => (typeof v === "string" || typeof v === "number" ? String(v).trim() : typeof v === "boolean" ? (v ? "yes" : "no") : "");
 const list = (v: unknown): string[] => (Array.isArray(v) ? v.map(str) : typeof v === "string" ? v.split(/[,\s]+/) : []).map((s) => s.replace(/^#/, "")).filter(Boolean);
@@ -63,8 +63,8 @@ export function readFont(app: App, file: TFile): Font | null {
 }
 
 /** 同一个字体的判断依据：来源 + id / 地址 */
-export const fontKey = (f: { source: FontSource; fontId: string; fontUrl: string; homepage: string }): string =>
-  `${f.source}:${(f.source === "fontsource" || f.source === "zeoseven" ? f.fontId : f.source === "link" ? f.homepage : f.fontUrl).toLowerCase().replace(/\/+$/, "")}`;
+export const fontKey = (f: { source: FontSource; fontId: string; fontUrl: string; homepage: string; family: string }): string =>
+  `${f.source}:${(f.source === "fontsource" || f.source === "zeoseven" ? f.fontId : f.source === "link" ? f.homepage : f.source === "local" ? f.family : f.fontUrl).toLowerCase().replace(/\/+$/, "")}`;
 
 /** 收藏目录里的全部字体，新的在前。缓存还没建好时沿用上次的（同 sites/notes.ts listSites） */
 export function listFonts(app: App, folder: string, prev: Font[] = []): Font[] {

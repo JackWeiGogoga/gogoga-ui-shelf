@@ -14,6 +14,8 @@ import { ShelfSettingTab } from "./settings-tab";
 import { PRESETS } from "./sources";
 import { manifestToLibrary, parseManifest } from "./sources/manifest";
 import { makeStore, migrateIntoStore, type Store } from "./core/store";
+import { AddFontModal } from "./fonts/add-modal";
+import { FontLoader } from "./fonts/loader";
 import { AddSiteModal } from "./sites/add-modal";
 import { sitesRoot } from "./sites/notes";
 import { ShotQueue, type ShotFailure } from "./sites/queue";
@@ -35,6 +37,10 @@ export interface ShelfData {
   autoShots: boolean;
   /** 截图失败的网站（笔记路径 → 原因和次数） */
   siteFailures: Record<string, ShotFailure>;
+  /** 字体收藏的目录（字体文件不进库，只有笔记和样张图） */
+  fontsFolder: string;
+  /** 给没有封面的字体自动画一张样张图 */
+  autoSpecimen: boolean;
 }
 
 const DEFAULTS: ShelfData = {
@@ -47,6 +53,8 @@ const DEFAULTS: ShelfData = {
   sitesFolder: "Sites",
   autoShots: true,
   siteFailures: {},
+  fontsFolder: "Fonts",
+  autoSpecimen: true,
 };
 
 export default class UiShelfPlugin extends Plugin {
@@ -58,6 +66,7 @@ export default class UiShelfPlugin extends Plugin {
   lastCoverFailures: { key: string; error: string }[] = [];
   private memo = new Map<string, ComponentItem | null>();
   shots!: ShotQueue;
+  fonts!: FontLoader;
 
   async onload(): Promise<void> {
     setLocale(getLanguage());
@@ -80,6 +89,7 @@ export default class UiShelfPlugin extends Plugin {
     });
 
     this.shots = new ShotQueue(this);
+    this.fonts = new FontLoader(() => this.store ?? null);
     this.app.workspace.onLayoutReady(() => {
       const inSites = (path: string) => path.startsWith(`${sitesRoot(this.data.sitesFolder)}/`);
       this.registerEvent(this.app.metadataCache.on("changed", (f) => void (inSites(f.path) && this.shots.scan())));
@@ -111,6 +121,7 @@ export default class UiShelfPlugin extends Plugin {
     this.addCommand({ id: "check-previews", name: t("cmd.checkPreviews"), callback: () => void this.checkPreviews() });
     this.addCommand({ id: "check-sources", name: t("cmd.checkSources"), callback: () => void this.checkPreviews("files") });
     this.addCommand({ id: "add-library", name: t("cmd.addLibrary"), callback: () => new AddLibraryModal(this.app, this).open() });
+    this.addCommand({ id: "add-font", name: t("cmd.addFont"), callback: () => new AddFontModal(this.app, this).open() });
     this.addCommand({ id: "add-site", name: t("cmd.addSite"), callback: () => new AddSiteModal(this.app, this, () => this.shots.scan()).open() });
     this.addCommand({ id: "open-home", name: t("cmd.openHome"), callback: () => void this.openHome() });
     this.addCommand({
@@ -128,6 +139,7 @@ export default class UiShelfPlugin extends Plugin {
 
   onunload(): void {
     this.shots?.stop();
+    this.fonts?.dispose();
   }
 
   async save(): Promise<void> {

@@ -1,0 +1,152 @@
+/**
+ * 收藏的字体：每个字体一篇笔记（frontmatter 里 type: font），样张图放在 <目录>/covers/。
+ * 字体文件不进库，笔记里只记来源（见 sources.ts）。笔记归用户：插件只补空着的封面。
+ */
+import { normalizePath, TFile, type App } from "obsidian";
+import { safeName } from "../core/notes";
+import { categoryOf, guessScripts, type Commercial, type FontInfo, type FontSource } from "./sources";
+
+export interface Font extends FontInfo {
+  path: string;
+  created: string;
+  like: string;
+  tags: string[];
+  cover: TFile | null;
+  coverUrl: string;
+}
+
+const SOURCES: FontSource[] = ["fontsource", "zeoseven", "css", "file", "link"];
+
+const str = (v: unknown): string => (typeof v === "string" || typeof v === "number" ? String(v).trim() : typeof v === "boolean" ? (v ? "yes" : "no") : "");
+const list = (v: unknown): string[] => (Array.isArray(v) ? v.map(str) : typeof v === "string" ? v.split(/[,\s]+/) : []).map((s) => s.replace(/^#/, "")).filter(Boolean);
+
+export const fontsRoot = (folder: string): string => normalizePath(folder.trim() || "Fonts");
+
+function linked(app: App, raw: unknown, from: string): TFile | null {
+  const v = str(raw);
+  if (!v || /^https?:/i.test(v)) return null;
+  return app.metadataCache.getFirstLinkpathDest(v.replace(/^!?\[\[|\]\]$/g, "").split("|")[0], from);
+}
+
+const commercial = (v: unknown): Commercial => {
+  const s = str(v).toLowerCase();
+  return s === "yes" || s === "true" || s === "是" ? "yes" : s === "no" || s === "false" || s === "否" ? "no" : "";
+};
+
+export function readFont(app: App, file: TFile): Font | null {
+  const fm = app.metadataCache.getFileCache(file)?.frontmatter;
+  if (!fm || fm.type !== "font") return null;
+  const source = (SOURCES as string[]).includes(str(fm.source)) ? (str(fm.source) as FontSource) : "link";
+  const coverRaw = str(fm.cover);
+  const title = str(fm.title) || file.basename;
+  return {
+    path: file.path,
+    title,
+    family: str(fm.family) || title,
+    source,
+    fontId: str(fm.font_id),
+    fontUrl: str(fm.font_url),
+    homepage: str(fm.homepage),
+    license: str(fm.license),
+    licenseUrl: str(fm.license_url),
+    designer: str(fm.designer),
+    category: categoryOf(str(fm.category)),
+    scripts: list(fm.scripts).length ? list(fm.scripts) : guessScripts(title, str(fm.family), str(fm.font_url)),
+    weights: list(fm.weights).map(Number).filter((n) => n > 0 && n < 1000),
+    commercial: commercial(fm.commercial),
+    created: str(fm.created),
+    like: str(fm.like),
+    tags: list(fm.tags),
+    cover: linked(app, coverRaw, file.path),
+    coverUrl: /^https?:\/\//i.test(coverRaw) ? coverRaw : "",
+  };
+}
+
+/** 同一个字体的判断依据：来源 + id / 地址 */
+export const fontKey = (f: { source: FontSource; fontId: string; fontUrl: string; homepage: string }): string =>
+  `${f.source}:${(f.source === "fontsource" || f.source === "zeoseven" ? f.fontId : f.source === "link" ? f.homepage : f.fontUrl).toLowerCase().replace(/\/+$/, "")}`;
+
+/** 收藏目录里的全部字体，新的在前。缓存还没建好时沿用上次的（同 sites/notes.ts listSites） */
+export function listFonts(app: App, folder: string, prev: Font[] = []): Font[] {
+  const root = `${fontsRoot(folder)}/`;
+  const last = new Map(prev.map((s) => [s.path, s]));
+  const out: Font[] = [];
+  for (const f of app.vault.getMarkdownFiles()) {
+    if (!f.path.startsWith(root)) continue;
+    const s = app.metadataCache.getFileCache(f) ? readFont(app, f) : last.get(f.path);
+    if (s) out.push(s);
+  }
+  return out.sort((a, b) => b.created.localeCompare(a.created) || a.title.localeCompare(b.title));
+}
+
+async function ensureFolder(app: App, path: string): Promise<void> {
+  let cur = "";
+  for (const part of path.split("/")) {
+    cur = cur ? `${cur}/${part}` : part;
+    if (!app.vault.getAbstractFileByPath(cur)) await app.vault.createFolder(cur).catch(() => undefined);
+  }
+}
+
+function freePath(app: App, base: string, ext: string): string {
+  let path = normalizePath(`${base}.${ext}`);
+  for (let i = 2; app.vault.getAbstractFileByPath(path); i++) path = normalizePath(`${base}-${i}.${ext}`);
+  return path;
+}
+
+/** 收藏一个字体。已经收藏过就返回原来那篇 */
+export async function addFont(app: App, folder: string, info: FontInfo, like: string, today: string): Promise<{ file: TFile; existed: boolean }> {
+  const key = fontKey(info);
+  const dup = listFonts(app, folder).find((f) => fontKey(f) === key);
+  const old = dup && app.vault.getAbstractFileByPath(dup.path);
+  if (old instanceof TFile) return { file: old, existed: true };
+  const root = fontsRoot(folder);
+  await ensureFolder(app, root);
+  const q = (s: string) => JSON.stringify(s);
+  const text = [
+    "---",
+    "type: font",
+    `title: ${q(info.title)}`,
+    `family: ${q(info.family)}`,
+    `source: ${info.source}`,
+    `font_id: ${q(info.fontId)}`,
+    `font_url: ${q(info.fontUrl)}`,
+    `homepage: ${q(info.homepage)}`,
+    `license: ${q(info.license)}`,
+    `license_url: ${q(info.licenseUrl)}`,
+    `commercial: ${q(info.commercial)}`,
+    `designer: ${q(info.designer)}`,
+    `category: ${q(info.category)}`,
+    `scripts: ${JSON.stringify(info.scripts)}`,
+    `weights: ${JSON.stringify(info.weights)}`,
+    `created: ${today}`,
+    "cover:",
+    "tags: []",
+    `like: ${q(like.trim())}`,
+    "---",
+    // 正文不能空着：Templater 会给正文为空的新笔记套文件夹模板，改掉 type
+    info.homepage || info.title,
+    "",
+  ].join("\n");
+  return { file: await app.vault.create(freePath(app, `${root}/${safeName(info.title)}`, "md"), text), existed: false };
+}
+
+/**
+ * 存一张封面并写进笔记。auto = 自动生成的样张：写之前再看一次，用户已经放了图就不覆盖、把刚存的删掉。
+ * 用户自己贴的图（auto = false）直接替换封面，旧图留在库里不删。
+ */
+export async function setCover(app: App, folder: string, file: TFile, ext: string, data: ArrayBuffer, auto: boolean): Promise<boolean> {
+  const dir = `${fontsRoot(folder)}/covers`;
+  await ensureFolder(app, dir);
+  const img = await app.vault.createBinary(freePath(app, `${dir}/${safeName(file.basename)}-${auto ? "specimen" : "own"}`, ext), data);
+  let used = false;
+  try {
+    await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+      if (auto && str(fm.cover)) return;
+      fm.cover = `[[${img.path}]]`;
+      used = true;
+    });
+  } finally {
+    if (!used) await app.fileManager.trashFile(img).catch(() => undefined);
+  }
+  return used;
+}

@@ -23,7 +23,7 @@ function declarative(): boolean {
   return "getControlValue" in PluginSettingTab.prototype;
 }
 
-type Key = "rootFolder" | "autoCovers" | "sitesFolder" | "autoShots";
+type Key = "rootFolder" | "autoCovers" | "sitesFolder" | "autoShots" | "fontsFolder" | "autoSpecimen";
 
 export class ShelfSettingTab extends PluginSettingTab {
   /** 来源文件声明的库：要读磁盘，异步取好缓存在这里，取到后刷新一次 */
@@ -76,6 +76,8 @@ export class ShelfSettingTab extends PluginSettingTab {
     else if ((key as Key) === "autoCovers") data.autoCovers = Boolean(value);
     else if ((key as Key) === "sitesFolder") data.sitesFolder = normalizePath(String(value).trim() || "Sites");
     else if ((key as Key) === "autoShots") data.autoShots = Boolean(value);
+    else if ((key as Key) === "fontsFolder") data.fontsFolder = normalizePath(String(value).trim() || "Fonts");
+    else if ((key as Key) === "autoSpecimen") data.autoSpecimen = Boolean(value);
     await this.plugin.save();
     if ((key as Key) === "sitesFolder" || (key as Key) === "autoShots") this.plugin.shots.scan();
   }
@@ -151,6 +153,14 @@ export class ShelfSettingTab extends PluginSettingTab {
               );
             },
           },
+        ],
+      },
+      {
+        type: "group",
+        heading: t("settings.fonts"),
+        items: [
+          { name: t("settings.fontsFolder"), desc: t("settings.fontsFolderDesc"), control: { type: "text", key: "fontsFolder", placeholder: "Fonts" } },
+          { name: t("settings.autoSpecimen"), desc: t("settings.autoSpecimenDesc"), control: { type: "toggle", key: "autoSpecimen" } },
         ],
       },
       {

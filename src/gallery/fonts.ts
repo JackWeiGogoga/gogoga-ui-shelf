@@ -1,0 +1,382 @@
+import { Menu, Notice, TFile } from "obsidian";
+import { t } from "../i18n";
+import { icon } from "../icon";
+import { AddFontModal } from "../fonts/add-modal";
+import { FontLoader } from "../fonts/loader";
+import { listFonts, setCover, type Font } from "../fonts/notes";
+import { snippet, type Category } from "../fonts/sources";
+import { drawSpecimen, sampleFor } from "../fonts/specimen";
+import type { SitesHost } from "./sites";
+
+const IMAGE_EXT: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif", "image/avif": "avif" };
+
+export interface FontsHost extends SitesHost {
+  /** 全局样例文字（空 = 每个字体用默认样例）和字号 */
+  sample(): { text: string; size: number };
+  setSample(patch: { text?: string; size?: number }): void;
+}
+
+const CATEGORY_KEY: Record<Exclude<Category, "">, string> = { sans: "fonts.catSans", serif: "fonts.catSerif", mono: "fonts.catMono", display: "fonts.catDisplay", handwriting: "fonts.catHand" };
+const SCRIPT_KEY: Record<string, string> = { zh: "fonts.scriptZh", "zh-Hant": "fonts.scriptZhHant", en: "fonts.scriptEn", ja: "fonts.scriptJa", ko: "fonts.scriptKo" };
+const catLabel = (c: Category): string => (c ? t(CATEGORY_KEY[c] as "fonts.catSans") : "");
+const scriptLabel = (s: string): string => (SCRIPT_KEY[s] ? t(SCRIPT_KEY[s] as "fonts.scriptZh") : s);
+/** 只显示常用的几种文字（俄文、越南文等不列出来，免得一串代码） */
+const shownScripts = (f: Font): string[] => f.scripts.filter((s) => SCRIPT_KEY[s]);
+const licKey = (f: Font): string => (f.commercial === "yes" ? "yes" : f.commercial === "no" ? "no" : "unknown");
+const licLabel = (k: string): string => (k === "yes" ? t("fonts.commercial") : k === "no" ? t("fonts.personalOnly") : t("fonts.licenseUnknown"));
+
+const GLYPHS_LATIN = "ABCDEFGHIJKLMNOPQRSTUVWXYZ\nabcdefghijklmnopqrstuvwxyz\n0123456789 !?&@#%*()[]";
+const GLYPHS_CJK = "，。、；：？！「」『』（）《》—…\n永和九年，岁在癸丑，暮春之初";
+const SIZES = [72, 48, 32, 20, 14];
+
+/** 正在生成样张的笔记（几个画廊同时开着也只生成一次） */
+const drawing = new Set<string>();
+
+/** 画廊的「字体」页：卡片直接用字体本身显示样例文字；样张图是离线 / 手机上的后备 */
+export class FontsPane {
+  private all: Font[] = [];
+  filtered: Font[] = [];
+  private observer: IntersectionObserver | null = null;
+  private listEl: HTMLElement | null = null;
+  private loader: FontLoader;
+
+  constructor(private host: FontsHost) {
+    this.loader = host.plugin.fonts;
+  }
+
+  searchHint(): string {
+    return t("fonts.search");
+  }
+
+  load(): void {
+    this.all = listFonts(this.host.app, this.host.plugin.data.fontsFolder, this.all);
+    this.filtered = this.all.filter((f) => this.matches(f, true));
+  }
+
+  private matches(f: Font, withFilter: boolean): boolean {
+    const filter = this.host.tag();
+    if (withFilter && filter) {
+      const [kind, value] = filter.includes(":") ? [filter.slice(0, filter.indexOf(":")), filter.slice(filter.indexOf(":") + 1)] : ["tag", filter];
+      if (kind === "cat" && f.category !== value) return false;
+      if (kind === "script" && !f.scripts.includes(value)) return false;
+      if (kind === "lic" && licKey(f) !== value) return false;
+      if (kind === "tag" && !f.tags.includes(value)) return false;
+    }
+    const words = this.host.query().toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return true;
+    const hay = [f.title, f.family, f.designer, f.license, f.like, catLabel(f.category), ...f.scripts.map(scriptLabel), ...f.tags].join(" ").toLowerCase();
+    return words.every((w) => hay.includes(w));
+  }
+
+  renderSide(el: HTMLElement): void {
+    const pool = this.all.filter((f) => this.matches(f, false));
+    const group = (heading: string, ids: string[], label: (id: string) => string, has: (f: Font, id: string) => boolean) => {
+      if (!ids.length) return;
+      const rows = ids.map((id) => ({ id, label: label(id), n: pool.filter((f) => has(f, id)).length })).sort((a, b) => b.n - a.n || a.label.localeCompare(b.label));
+      this.host.facet(el, heading, rows, this.host.tag(), pool.length, (id) => this.host.setTag(id));
+    };
+    const cats = [...new Set(this.all.map((f) => f.category).filter(Boolean))];
+    group(t("fonts.category"), cats.map((c) => `cat:${c}`), (id) => catLabel(id.slice(4) as Category), (f, id) => `cat:${f.category}` === id);
+    const scripts = [...new Set(this.all.flatMap((f) => f.scripts))].filter((s) => SCRIPT_KEY[s]);
+    group(t("fonts.script"), scripts.map((s) => `script:${s}`), (id) => scriptLabel(id.slice(7)), (f, id) => f.scripts.includes(id.slice(7)));
+    const lics = [...new Set(this.all.map(licKey))];
+    group(t("fonts.license"), lics.map((k) => `lic:${k}`), (id) => licLabel(id.slice(4)), (f, id) => `lic:${licKey(f)}` === id);
+    group(t("sites.tags"), [...new Set(this.all.flatMap((f) => f.tags))], (id) => id.replace(/^ui\/[^/]+\//, ""), (f, id) => f.tags.includes(id));
+  }
+
+  private filterLabel(filter: string): string {
+    if (filter.startsWith("cat:")) return catLabel(filter.slice(4) as Category);
+    if (filter.startsWith("script:")) return scriptLabel(filter.slice(7));
+    if (filter.startsWith("lic:")) return licLabel(filter.slice(4));
+    return filter.replace(/^ui\/[^/]+\//, "");
+  }
+
+  add(): void {
+    new AddFontModal(this.host.app, this.host.plugin, (file) => this.host.reveal(file.path)).open();
+  }
+
+  private text(f: Font): string {
+    return this.host.sample().text || sampleFor(f.scripts);
+  }
+
+  dispose(): void {
+    this.observer?.disconnect();
+    this.observer = null;
+  }
+
+  renderList(listEl: HTMLElement, peek: string): void {
+    this.dispose();
+    this.listEl = listEl;
+    const head = listEl.createDiv({ cls: "usg-list-head usg-font-head" });
+    head.createDiv({ cls: "usg-count", text: t("fonts.count", { n: this.filtered.length }) });
+    const chips = head.createDiv({ cls: "usg-chips" });
+    const filter = this.host.tag();
+    if (filter) {
+      const c = chips.createEl("button", { cls: "usg-chip" });
+      c.createSpan({ text: this.filterLabel(filter) });
+      icon(c.createSpan({ cls: "usg-chip-x" }), "x");
+      c.addEventListener("click", () => this.host.setTag(""));
+    }
+    const add = head.createEl("button", { cls: "usg-add" });
+    icon(add.createSpan(), "plus");
+    add.createSpan({ text: t("fonts.add") });
+    add.addEventListener("click", () => this.add());
+
+    // 样例文字和字号：改了直接换卡片里的字，不重画
+    const tools = listEl.createDiv({ cls: "usg-font-tools" });
+    const input = tools.createEl("input", { type: "text", cls: "usg-font-input", attr: { placeholder: t("fonts.samplePlaceholder"), spellcheck: "false" } });
+    input.value = this.host.sample().text;
+    const range = tools.createEl("input", { type: "range", cls: "usg-font-size", attr: { min: "16", max: "120", step: "2", "aria-label": t("fonts.size") } });
+    range.value = String(this.host.sample().size);
+    const sizeOut = tools.createSpan({ cls: "usg-num", text: `${this.host.sample().size}px` });
+    input.addEventListener("input", () => {
+      this.host.setSample({ text: input.value });
+      this.refreshSamples();
+    });
+    range.addEventListener("input", () => {
+      const size = Number(range.value);
+      this.host.setSample({ size });
+      sizeOut.setText(`${size}px`);
+      listEl.style.setProperty("--usg-font-size", `${size}px`);
+    });
+    listEl.style.setProperty("--usg-font-size", `${this.host.sample().size}px`);
+
+    if (!this.filtered.length) {
+      listEl.createDiv({ cls: "usg-empty", text: this.all.length ? t("fonts.noMatch") : t("fonts.empty") });
+      return;
+    }
+    this.observer = new IntersectionObserver((records) => {
+      for (const r of records) {
+        if (!r.isIntersecting) continue;
+        this.observer?.unobserve(r.target);
+        void this.goLive(r.target as HTMLElement);
+      }
+    }, { rootMargin: "300px 0px" });
+    const grid = listEl.createDiv({ cls: "usg-grid usg-font-grid" });
+    for (const f of this.filtered) {
+      const tile = grid.createEl("article", { cls: "usg-tile usg-site usg-font", attr: { "data-key": f.path } });
+      tile.toggleClass("is-peek", f.path === peek);
+      const well = tile.createDiv({ cls: "usg-well usg-font-well" });
+      const img = f.cover ? this.host.app.vault.getResourcePath(f.cover) : f.coverUrl;
+      if (img) well.createEl("img", { cls: "usg-font-cover", attr: { src: img, alt: f.title, loading: "lazy", referrerpolicy: "no-referrer" } });
+      well.createDiv({ cls: "usg-font-sample", text: this.text(f), attr: { "data-path": f.path } });
+      if (!FontLoader.loadable(f) && !img) well.createDiv({ cls: "usg-font-state", text: t("fonts.linkOnly") });
+      const body = tile.createDiv({ cls: "usg-site-body" });
+      const line = body.createDiv({ cls: "usg-tile-line" });
+      line.createSpan({ cls: "usg-tile-title", text: f.title });
+      line.createSpan({ cls: `usg-lic is-${licKey(f)}`, text: licLabel(licKey(f)) });
+      const meta = [f.designer, catLabel(f.category), shownScripts(f).map(scriptLabel).join(" / ")].filter(Boolean).join(" · ");
+      if (meta) body.createDiv({ cls: "usg-tile-types", text: meta });
+      if (f.like) body.createDiv({ cls: "usg-desc", text: f.like });
+      tile.addEventListener("click", () => this.host.open(f.path));
+      if (FontLoader.loadable(f)) this.observer.observe(tile);
+    }
+  }
+
+  /** 样例文字变了：卡片里的字跟着换（不重画卡片，已加载的字体不用再等） */
+  private refreshSamples(): void {
+    const el = this.listEl;
+    if (!el) return;
+    const input = el.querySelector<HTMLInputElement>(".usg-font-input");
+    if (input && input.value !== this.host.sample().text) input.value = this.host.sample().text;
+    el.querySelectorAll<HTMLElement>(".usg-font-sample").forEach((x) => {
+      const f = this.all.find((y) => y.path === x.dataset.path);
+      if (f) x.setText(this.text(f));
+    });
+  }
+
+  /** 卡片进入视口：加载字体，换成实时渲染；没有封面的顺便生成样张 */
+  private async goLive(tile: HTMLElement): Promise<void> {
+    const f = this.all.find((x) => x.path === tile.dataset.key);
+    const sample = tile.querySelector<HTMLElement>(".usg-font-sample");
+    if (!f || !sample) return;
+    tile.addClass("is-loading");
+    const alias = await this.loader.ensure(tile.doc, f, `${this.text(f)}${f.title}`);
+    tile.removeClass("is-loading");
+    if (!alias) {
+      if (!f.cover && !f.coverUrl) tile.querySelector(".usg-font-well")?.createDiv({ cls: "usg-font-state", text: t("fonts.loadFailed") });
+      return;
+    }
+    sample.style.fontFamily = `"${alias}"`;
+    tile.addClass("is-live");
+    if (!f.cover && !f.coverUrl && this.host.plugin.data.autoSpecimen) void this.specimen(f, alias, tile.doc);
+  }
+
+  private async specimen(f: Font, alias: string, doc: Document): Promise<void> {
+    const file = this.file(f);
+    if (!file || drawing.has(f.path)) return;
+    drawing.add(f.path);
+    try {
+      const data = await drawSpecimen(doc, alias, f.title, f.scripts);
+      if (data) await setCover(this.host.app, this.host.plugin.data.fontsFolder, file, "webp", data, true);
+    } catch (e) {
+      console.warn("[ui-shelf] specimen", f.path, e);
+    } finally {
+      drawing.delete(f.path);
+    }
+  }
+
+  private file(f: Font): TFile | null {
+    const x = this.host.app.vault.getAbstractFileByPath(f.path);
+    return x instanceof TFile ? x : null;
+  }
+
+  private shown = "";
+
+  private print(path: string): string {
+    const i = this.filtered.findIndex((x) => x.path === path);
+    const f = this.filtered[i];
+    if (!f) return "";
+    const { cover, ...rest } = f;
+    return JSON.stringify([i, this.filtered.length, rest, cover?.path]);
+  }
+
+  peekChanged(path: string): boolean {
+    return this.print(path) !== this.shown;
+  }
+
+  renderPeek(path: string): void {
+    const i = this.filtered.findIndex((x) => x.path === path);
+    const f = this.filtered[i];
+    if (!f) return;
+    this.shown = this.print(path);
+    const body = this.host.drawer(i, this.filtered.length, f.path);
+    body.addClass("usg-font-drawer");
+    const head = body.createDiv({ cls: "usg-drawer-head" });
+    head.createDiv({ cls: "usg-drawer-title", text: f.title });
+    const sub = head.createDiv({ cls: "usg-font-sub" });
+    sub.createEl("code", { text: f.family });
+    if (f.designer) sub.createSpan({ text: t("fonts.by", { name: f.designer }) });
+    if (f.like) head.createDiv({ cls: "usg-site-like", text: f.like });
+    const meta = head.createDiv({ cls: "usg-head-meta" });
+    meta.createSpan({ cls: `usg-pill usg-lic is-${licKey(f)}`, text: licLabel(licKey(f)) });
+    if (f.license) meta.createSpan({ cls: "usg-pill", text: f.license });
+    if (f.category) meta.createSpan({ cls: "usg-pill", text: catLabel(f.category) });
+    for (const s of shownScripts(f)) meta.createSpan({ cls: "usg-pill", text: scriptLabel(s) });
+    for (const x of f.tags) meta.createSpan({ cls: "usg-pill", text: x.replace(/^ui\/[^/]+\//, "") });
+
+    const bar = body.createDiv({ cls: "usg-shot-bar" });
+    const ghost = (ic: string, label: string, run: (e: MouseEvent) => void) => {
+      const b = bar.createEl("button", { cls: "usg-ghost" });
+      icon(b.createSpan(), ic);
+      b.createSpan({ text: label });
+      b.addEventListener("click", run);
+    };
+    if (FontLoader.loadable(f))
+      ghost("copy", t("fonts.copyCss"), () => {
+        void navigator.clipboard.writeText(snippet(f)).then(() => new Notice(t("notice.copied")));
+      });
+    if (f.homepage) ghost("external-link", t("fonts.homepage"), () => window.open(f.homepage));
+    if (f.licenseUrl) ghost("scale", t("fonts.licenseLink"), () => window.open(f.licenseUrl));
+    ghost("image-plus", t("sites.addImage"), (e) => {
+      const menu = new Menu();
+      menu.addItem((m) => m.setTitle(t("sites.fromClipboard")).setIcon("lucide-clipboard").onClick(() => void this.fromClipboard(f.path)));
+      menu.addItem((m) => m.setTitle(t("sites.fromFile")).setIcon("lucide-folder-open").onClick(() => this.fromFile(f.path)));
+      menu.showAtMouseEvent(e);
+    });
+
+    const live = body.createDiv({ cls: "usg-font-live" });
+    if (!FontLoader.loadable(f)) {
+      live.createDiv({ cls: "usg-font-note", text: t("fonts.linkOnlyLong") });
+    } else {
+      const editor = live.createEl("textarea", { cls: "usg-font-editor", attr: { rows: "2", spellcheck: "false", placeholder: t("fonts.samplePlaceholder") } });
+      editor.value = this.text(f);
+      const ladder = live.createDiv({ cls: "usg-font-ladder" });
+      const rows: HTMLElement[] = [];
+      for (const size of SIZES) {
+        const row = ladder.createDiv({ cls: "usg-font-row" });
+        row.createSpan({ cls: "usg-num", text: `${size}` });
+        rows.push(row.createDiv({ cls: "usg-font-line", text: editor.value, attr: { style: `font-size:${size}px` } }));
+      }
+      const weights = f.weights.length > 1 ? f.weights : [];
+      const wrows: HTMLElement[] = [];
+      if (weights.length) {
+        live.createDiv({ cls: "usg-facet-title", text: t("fonts.weights") });
+        const wl = live.createDiv({ cls: "usg-font-ladder" });
+        for (const w of weights) {
+          const row = wl.createDiv({ cls: "usg-font-row" });
+          row.createSpan({ cls: "usg-num", text: String(w) });
+          const line = row.createDiv({ cls: "usg-font-line", text: editor.value, attr: { style: `font-size:28px;font-weight:${w}` } });
+          line.dataset.weight = String(w);
+          wrows.push(line);
+        }
+      }
+      live.createDiv({ cls: "usg-facet-title", text: t("fonts.glyphs") });
+      const glyphs = live.createDiv({ cls: "usg-font-glyphs", text: GLYPHS_LATIN + (f.scripts.some((s) => /^(zh|ja|ko)/.test(s)) ? `\n${GLYPHS_CJK}` : "") });
+      const state = live.createDiv({ cls: "usg-font-note", text: t("fonts.loading") });
+      const doc = body.doc;
+      const apply = async () => {
+        const text = editor.value + glyphs.getText() + f.title;
+        const alias = await this.loader.ensure(doc, f, text);
+        if (!alias) {
+          state.setText(t("fonts.loadFailed"));
+          return;
+        }
+        state.remove();
+        for (const el of [editor, ...rows, glyphs]) el.style.fontFamily = `"${alias}"`;
+        for (const el of wrows) {
+          el.style.fontFamily = `"${alias}"`;
+          void this.loader.ensure(doc, f, editor.value, Number(el.dataset.weight));
+        }
+      };
+      void apply();
+      editor.addEventListener("input", () => {
+        for (const el of [...rows, ...wrows]) el.setText(editor.value);
+        this.host.setSample({ text: editor.value });
+        this.refreshSamples();
+      });
+    }
+
+    const img = f.cover ? this.host.app.vault.getResourcePath(f.cover) : f.coverUrl;
+    if (img) {
+      live.createDiv({ cls: "usg-facet-title", text: t("fonts.specimen") });
+      live.createDiv({ cls: "usg-shot-stage" }).createEl("img", { attr: { src: img, alt: f.title, referrerpolicy: "no-referrer" } });
+    }
+  }
+
+  private async fromClipboard(path: string): Promise<void> {
+    try {
+      for (const item of await navigator.clipboard.read()) {
+        const type = item.types.find((x) => IMAGE_EXT[x]);
+        if (type) {
+          await this.save(path, await item.getType(type));
+          return;
+        }
+      }
+      new Notice(t("sites.noImage"));
+    } catch (e) {
+      new Notice(`${t("sites.noImage")} (${(e as Error).message})`);
+    }
+  }
+
+  private fromFile(path: string): void {
+    const input = createEl("input", { type: "file", attr: { accept: Object.keys(IMAGE_EXT).join(",") } });
+    input.addEventListener("change", () => {
+      const f = input.files?.[0];
+      if (f) void this.save(path, f);
+    });
+    input.click();
+  }
+
+  paste(e: ClipboardEvent, path: string): boolean {
+    const img = Array.from(e.clipboardData?.files ?? []).find((f) => IMAGE_EXT[f.type]);
+    if (!img) return false;
+    void this.save(path, img);
+    return true;
+  }
+
+  private async save(path: string, blob: Blob): Promise<void> {
+    const file = this.host.app.vault.getAbstractFileByPath(path);
+    const ext = IMAGE_EXT[blob.type];
+    if (!(file instanceof TFile) || !ext) {
+      new Notice(t("sites.noImage"));
+      return;
+    }
+    try {
+      await setCover(this.host.app, this.host.plugin.data.fontsFolder, file, ext, await blob.arrayBuffer(), false);
+      new Notice(t("sites.imageAdded"));
+    } catch (e) {
+      new Notice((e as Error).message);
+    }
+  }
+}

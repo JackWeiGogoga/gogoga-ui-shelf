@@ -36,6 +36,14 @@ export class SitesPane {
 
   constructor(private host: SitesHost) {}
 
+  searchHint(): string {
+    return t("sites.search");
+  }
+
+  dispose(): void {
+    /* 网站卡片是静态图片，没有要清理的 */
+  }
+
   load(): void {
     this.all = listSites(this.host.app, this.host.plugin.data.sitesFolder, this.all);
     this.filtered = this.all.filter((s) => this.matches(s, true));

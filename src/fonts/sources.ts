@@ -120,7 +120,7 @@ export const commercialOf = (license: string): Commercial =>
 
 const CATEGORY: [RegExp, Category][] = [
   [/mono|等宽/i, "mono"],
-  [/hand|script|手写|书法|毛笔/i, "handwriting"],
+  [/hand|script|手写|书法|毛笔|楷/i, "handwriting"],
   [/sans|黑体|无衬线|round|圆/i, "sans"],
   [/serif|宋|明|衬线/i, "serif"],
   [/display|creative|pixel|创意|展示|像素|标题/i, "display"],
@@ -180,9 +180,16 @@ export function parseZeoseven(id: string, html: string): FontInfo {
   const desc = meta("description");
   const name = /收录并提供 (.+?) 字体的/.exec(desc)?.[1] ?? decode(/<title[^>]*>([^<|]+)/.exec(html)?.[1] ?? "").trim();
   const title = name.replace(/\s*\(别名[:：].*?\)\s*/, "").trim();
-  const designer = /由 (.+?) 设计的/.exec(desc)?.[1] ?? "";
-  const kind = /设计的 (.+?) 字体/.exec(desc)?.[1] ?? "";
-  const license = /通过 (.+?) 公开授权/.exec(desc)?.[1] ?? /授权[^。]*?(OFL-1\.1|Apache-2\.0|MIT|CC0)/.exec(desc)?.[1] ?? "";
+  // 有的页面没有 description，只有 keywords（"…,由 X 设计,Creative / 创意字体,免费商用字体"）
+  const kw = meta("keywords");
+  const designer = /由 (.+?) 设计的/.exec(desc)?.[1] ?? /由 ([^,]+?) 设计(?:,|$)/.exec(kw)?.[1] ?? "";
+  const kind = /设计的 (.+?) 字体/.exec(desc)?.[1] ?? /设计,([^,]+?)字体/.exec(kw)?.[1] ?? "";
+  // 授权：描述里的「通过 X 公开授权」，没有就看正文的「正式法律许可 X」
+  const license =
+    /通过 (.+?) 公开授权/.exec(desc)?.[1] ??
+    /正式法律许可(?:\s|<[^>]+>)*([A-Za-z][\w.+-]*)/.exec(html)?.[1] ??
+    /授权[^。]*?(OFL-1\.1|Apache-2\.0|MIT|CC0)/.exec(desc)?.[1] ??
+    "";
   let family = title;
   let weights: number[] = [];
   const homepage = `https://fonts.zeoseven.com/items/${id}/`;

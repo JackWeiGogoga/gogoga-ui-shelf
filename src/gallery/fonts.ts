@@ -4,7 +4,7 @@ import { icon } from "../icon";
 import { AddFontModal } from "../fonts/add-modal";
 import { FontLoader } from "../fonts/loader";
 import { listFonts, setCover, type Font } from "../fonts/notes";
-import { snippet, type Category } from "../fonts/sources";
+import { installedOnly, snippet, type Category } from "../fonts/sources";
 import { drawSpecimen, sampleFor } from "../fonts/specimen";
 import type { SitesHost } from "./sites";
 
@@ -160,7 +160,6 @@ export class FontsPane {
       const img = f.cover ? this.host.app.vault.getResourcePath(f.cover) : f.coverUrl;
       if (img) well.createEl("img", { cls: "usg-font-cover", attr: { src: img, alt: f.title, loading: "lazy", referrerpolicy: "no-referrer" } });
       well.createDiv({ cls: "usg-font-sample", text: this.text(f), attr: { "data-path": f.path } });
-      if (!FontLoader.loadable(f) && !img) well.createDiv({ cls: "usg-font-state", text: t("fonts.linkOnly") });
       const body = tile.createDiv({ cls: "usg-site-body" });
       const line = body.createDiv({ cls: "usg-tile-line" });
       line.createSpan({ cls: "usg-tile-title", text: f.title });
@@ -195,7 +194,7 @@ export class FontsPane {
     const alias = await this.loader.ensure(tile.doc, f, `${this.text(f)}${f.title}`);
     tile.removeClass("is-loading");
     if (!alias) {
-      if (!f.cover && !f.coverUrl) tile.querySelector(".usg-font-well")?.createDiv({ cls: "usg-font-state", text: t("fonts.loadFailed") });
+      if (!f.cover && !f.coverUrl) tile.querySelector(".usg-font-well")?.createDiv({ cls: "usg-font-state", text: installedOnly(f) ? t("fonts.notInstalled") : t("fonts.loadFailed") });
       return;
     }
     sample.style.fontFamily = `"${alias}"`;
@@ -311,7 +310,7 @@ export class FontsPane {
         const text = editor.value + glyphs.getText() + f.title;
         const alias = await this.loader.ensure(doc, f, text);
         if (!alias) {
-          state.setText(t("fonts.loadFailed"));
+          state.setText(installedOnly(f) ? t(f.source === "link" ? "fonts.linkOnlyLong" : "fonts.notInstalledLong") : t("fonts.loadFailed"));
           return;
         }
         state.remove();

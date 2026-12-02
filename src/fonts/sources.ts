@@ -350,7 +350,12 @@ export interface FontRef {
   fontId: string;
   fontUrl: string;
   family: string;
+  /** 笔记标题：只有链接的字体也拿它去找本机装的同名字体 */
+  title?: string;
 }
+
+/** 只能用本机装的字体显示（本机字体、只有链接的） */
+export const installedOnly = (f: FontRef): boolean => f.source === "local" || f.source === "link";
 
 const formatOf = (url: string): string => ({ woff2: "woff2", woff: "woff", ttf: "truetype", otf: "opentype" })[(/\.(\w+)(?:[?#]|$)/.exec(url)?.[1] ?? "").toLowerCase()] ?? "woff2";
 
@@ -395,7 +400,7 @@ export async function fetchCss(f: FontRef): Promise<string | null> {
 export function snippet(f: FontRef): string {
   const fam = `font-family: "${f.family}";`;
   if (f.source === "fontsource") return `@import url("https://cdn.jsdelivr.net/fontsource/css/${f.fontId}@latest/index.css");\n/* 其他字重：把 index.css 换成 700.css 等 */\n${fam}`;
-  if (f.source === "local") return `${fam.replace(";", ", sans-serif;")}\n/* 系统自带 / 本机安装的字体，不用引入；不能打包进项目分发 */`;
+  if (installedOnly(f)) return `font-family: "${f.family || f.title || ""}", sans-serif;\n/* 系统自带 / 本机安装的字体，不用引入；不能打包进项目分发 */`;
   if (f.source === "zeoseven") return `@import url("https://fontsapi.zeoseven.com/${f.fontId}/main/result.css");\n${fam}`;
   if (f.source === "css") return `@import url("${f.fontUrl}");\n${fam}`;
   if (f.source === "file") return `@font-face {\n  font-family: "${f.family}";\n  src: url("${f.fontUrl}") format("${formatOf(f.fontUrl)}");\n  font-display: swap;\n}\n${fam}`;

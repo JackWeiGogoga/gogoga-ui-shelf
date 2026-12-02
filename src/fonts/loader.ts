@@ -7,7 +7,7 @@
  * - 中文字体是切成小块的（unicode-range），只下载页面上用到的字
  */
 import type { Store } from "../core/store";
-import { aliasCss, fetchCss, hasLocalFont, type FontRef } from "./sources";
+import { aliasCss, fetchCss, hasLocalFont, installedOnly, type FontRef } from "./sources";
 
 const hash = (s: string): string => {
   let h = 5381;
@@ -84,10 +84,9 @@ export class FontLoader {
     return p;
   }
 
-  /** 能不能在线加载（只有链接的不能） */
+  /** 能不能显示出来：在线的看地址；本机 / 只有链接的要有名字（电脑上装了才显示得出来） */
   static loadable(f: FontRef): boolean {
-    if (f.source === "link") return false;
-    if (f.source === "local") return !!f.family;
+    if (installedOnly(f)) return !!(f.family || f.title);
     return f.source === "fontsource" || f.source === "zeoseven" ? !!f.fontId : !!f.fontUrl;
   }
 
@@ -97,8 +96,8 @@ export class FontLoader {
    */
   async ensure(doc: Document, f: FontRef, text: string, weight = 400, timeout = 60000): Promise<string | null> {
     if (!FontLoader.loadable(f)) return null;
-    // 本机字体：装了就直接用原名，没装返回 null（显示样张图）
-    if (f.source === "local") return hasLocalFont(f.family) ? f.family : null;
+    // 本机字体、只有链接的：电脑上装了就直接用（按字体名、再按标题找），没装返回 null
+    if (installedOnly(f)) return [f.family, f.title].find((x): x is string => !!x && hasLocalFont(x)) ?? null;
     let css: string | null;
     try {
       css = await this.load(f);

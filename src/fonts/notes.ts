@@ -43,6 +43,8 @@ export interface Font extends FontInfo {
   tags: string[];
   cover: TFile | null;
   coverUrl: string;
+  /** 其他图片（截下来的官网长图等） */
+  shots: TFile[];
 }
 
 const SOURCES: FontSource[] = ["fontsource", "zeoseven", "css", "file", "link", "local"];
@@ -89,6 +91,7 @@ export function readFont(app: App, file: TFile): Font | null {
     series: str(fm.series) || seriesOf(title, str(fm.family)),
     tags: list(fm.tags),
     cover: linked(app, coverRaw, file.path),
+    shots: (Array.isArray(fm.screenshots) ? fm.screenshots : [fm.screenshots]).map((x) => linked(app, x, file.path)).filter((x): x is TFile => !!x),
     coverUrl: /^https?:\/\//i.test(coverRaw) ? coverRaw : "",
   };
 }
@@ -180,4 +183,37 @@ export async function setCover(app: App, folder: string, file: TFile, ext: strin
     if (!used) await app.fileManager.trashFile(img).catch(() => undefined);
   }
   return used;
+}
+
+/**
+ * 截下来的官网图存进库里：首屏当封面（已有封面就不换，放进图片列表），长图放进图片列表。
+ * 重新截取时，上一次截的官网图换掉（移进回收站），用户自己的图不动。
+ */
+export async function saveSiteShots(app: App, folder: string, file: TFile, shots: { kind: string; data: ArrayBuffer }[]): Promise<void> {
+  const dir = `${fontsRoot(folder)}/covers`;
+  await ensureFolder(app, dir);
+  const saved: { kind: string; file: TFile }[] = [];
+  for (const s of shots) saved.push({ kind: s.kind, file: await app.vault.createBinary(freePath(app, `${dir}/${safeName(file.basename)}-site-${s.kind}`, "webp"), s.data) });
+  const old: string[] = [];
+  const isSite = (v: string) => /-site-(desktop|full)(-\d+)?\.webp/.test(v);
+  await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+    const link = (f: TFile) => `[[${f.path}]]`;
+    const list = (Array.isArray(fm.screenshots) ? fm.screenshots : [fm.screenshots]).map(str).filter(Boolean);
+    old.push(...list.filter(isSite));
+    const rest = list.filter((x) => !isSite(x));
+    const desktop = saved.find((s) => s.kind === "desktop")?.file;
+    const full = saved.find((s) => s.kind === "full")?.file;
+    const cover = str(fm.cover);
+    if (!cover || isSite(cover)) {
+      if (cover) old.push(cover);
+      if (desktop) fm.cover = link(desktop);
+      fm.screenshots = [...(full ? [link(full)] : []), ...rest];
+    } else {
+      fm.screenshots = [...(desktop ? [link(desktop)] : []), ...(full ? [link(full)] : []), ...rest];
+    }
+  });
+  for (const v of old) {
+    const f = linked(app, v, file.path);
+    if (f) await app.fileManager.trashFile(f).catch(() => undefined);
+  }
 }

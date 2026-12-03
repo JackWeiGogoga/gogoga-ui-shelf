@@ -3,7 +3,8 @@ import { t } from "../i18n";
 import { icon } from "../icon";
 import { AddFontModal } from "../fonts/add-modal";
 import { FontLoader } from "../fonts/loader";
-import { listFonts, setCover, type Font } from "../fonts/notes";
+import { listFonts, saveSiteShots, setCover, type Font } from "../fonts/notes";
+import { canCapture, captureSite } from "../sites/capture";
 import { installedOnly, snippet, type Category } from "../fonts/sources";
 import { drawSpecimen, sampleFor } from "../fonts/specimen";
 import { codeText, renderCodeSample } from "./code-sample";
@@ -32,6 +33,12 @@ const SIZES = [72, 48, 32, 20, 14];
 
 /** 正在生成样张的笔记（几个画廊同时开着也只生成一次） */
 const drawing = new Set<string>();
+/** 正在截取官网的笔记 */
+const capturing = new Set<string>();
+
+type ImgKind = "site-desktop" | "site-full" | "specimen" | "own" | "";
+const imgKind = (f: TFile): ImgKind => (/-(site-desktop|site-full|specimen|own)(?:-\d+)?$/.exec(f.basename)?.[1] ?? "") as ImgKind;
+const IMG_LABEL: Record<ImgKind, string> = { "site-desktop": "fonts.siteDesktop", "site-full": "fonts.siteFull", specimen: "fonts.specimen", own: "fonts.ownImage", "": "fonts.ownImage" };
 
 /** 画廊的「字体」页：卡片直接用字体本身显示样例文字；样张图是离线 / 手机上的后备 */
 export class FontsPane {
@@ -236,8 +243,8 @@ export class FontsPane {
     const i = this.filtered.findIndex((x) => x.path === path);
     const f = this.filtered[i];
     if (!f) return "";
-    const { cover, ...rest } = f;
-    return JSON.stringify([i, this.filtered.length, rest, cover?.path]);
+    const { cover, shots, ...rest } = f;
+    return JSON.stringify([i, this.filtered.length, rest, cover?.path, shots.map((x) => x.path), capturing.has(path)]);
   }
 
   peekChanged(path: string): boolean {
@@ -249,6 +256,7 @@ export class FontsPane {
     const f = this.filtered[i];
     if (!f) return;
     this.shown = this.print(path);
+    this.peekPath = path;
     const body = this.host.drawer(i, this.filtered.length, f.path);
     body.addClass("usg-font-drawer");
     const head = body.createDiv({ cls: "usg-drawer-head" });
@@ -278,6 +286,13 @@ export class FontsPane {
       });
     if (f.homepage) ghost("external-link", t("fonts.homepage"), () => window.open(f.homepage));
     if (f.licenseUrl) ghost("scale", t("fonts.licenseLink"), () => window.open(f.licenseUrl));
+    // 没装、也不能在线加载的：截一张官网的图看效果，不用下载安装
+    if (installedOnly(f) && f.homepage && canCapture()) {
+      const busy = capturing.has(f.path);
+      ghost(busy ? "loader" : "camera", busy ? t("fonts.capturing") : f.shots.some((x) => imgKind(x) === "site-full") ? t("fonts.recapture") : t("fonts.capture"), () => {
+        if (!capturing.has(f.path)) void this.captureHomepage(f.path);
+      });
+    }
     ghost("image-plus", t("sites.addImage"), (e) => {
       const menu = new Menu();
       menu.addItem((m) => m.setTitle(t("sites.fromClipboard")).setIcon("lucide-clipboard").onClick(() => void this.fromClipboard(f.path)));
@@ -348,11 +363,52 @@ export class FontsPane {
       });
     }
 
-    const img = f.cover ? this.host.app.vault.getResourcePath(f.cover) : f.coverUrl;
-    if (img) {
-      live.createDiv({ cls: "usg-facet-title", text: t("fonts.specimen") });
-      live.createDiv({ cls: "usg-shot-stage" }).createEl("img", { attr: { src: img, alt: f.title, referrerpolicy: "no-referrer" } });
+    // 图片：封面 + 截下来的官网长图等，多张时可以切换
+    const imgs = [...new Set([f.cover, ...f.shots].filter((x): x is TFile => !!x))];
+    if (imgs.length || f.coverUrl) {
+      live.createDiv({ cls: "usg-facet-title", text: t("fonts.images") });
+      const bar = live.createDiv({ cls: "usg-shot-bar" });
+      const stage = live.createDiv({ cls: "usg-shot-stage" });
+      const show = (src: string, btn?: HTMLElement) => {
+        bar.querySelectorAll(".usg-layout-btn").forEach((x) => x.toggleClass("is-active", x === btn));
+        stage.empty();
+        stage.createEl("img", { attr: { src, alt: f.title, referrerpolicy: "no-referrer" } });
+      };
+      if (imgs.length > 1) {
+        const seg = bar.createDiv({ cls: "usg-layout" });
+        imgs.forEach((x, n) => {
+          const b = seg.createEl("button", { cls: "usg-layout-btn", text: t(IMG_LABEL[imgKind(x)] as "fonts.specimen") });
+          b.addEventListener("click", () => show(this.host.app.vault.getResourcePath(x), b));
+          if (n === 0) show(this.host.app.vault.getResourcePath(x), b);
+        });
+      } else show(imgs[0] ? this.host.app.vault.getResourcePath(imgs[0]) : f.coverUrl);
     }
+  }
+
+  /** 打开字体官网截首屏和长图（只在电脑上）。批量时也可以直接调用 */
+  async captureHomepage(path: string): Promise<boolean> {
+    const f = this.all.find((x) => x.path === path);
+    const file = f && this.file(f);
+    if (!f || !file || !f.homepage || capturing.has(path)) return false;
+    capturing.add(path);
+    if (this.shownPath() === path) this.renderPeek(path);
+    try {
+      const r = await captureSite(f.homepage, new AbortController().signal);
+      await saveSiteShots(this.host.app, this.host.plugin.data.fontsFolder, file, r.shots.filter((s) => s.kind !== "mobile"));
+      return true;
+    } catch (e) {
+      new Notice(t("fonts.captureFailed", { error: (e as Error).message }));
+      return false;
+    } finally {
+      capturing.delete(path);
+      if (this.shownPath() === path) this.renderPeek(path);
+    }
+  }
+
+  /** 抽屉里正在看的字体 */
+  private peekPath = "";
+  private shownPath(): string {
+    return this.peekPath;
   }
 
   private async fromClipboard(path: string): Promise<void> {

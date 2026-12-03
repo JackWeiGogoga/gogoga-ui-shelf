@@ -280,9 +280,12 @@ export class FontsPane {
     if (!FontLoader.loadable(f)) {
       live.createDiv({ cls: "usg-font-note", text: t("fonts.linkOnlyLong") });
     } else {
-      const editor = live.createEl("textarea", { cls: "usg-font-editor", attr: { rows: "2", spellcheck: "false", placeholder: t("fonts.samplePlaceholder") } });
+      // 字体加载好之前不显示样例：否则看到的是系统字体顶替的字，容易误以为就是这个字体
+      const state = live.createDiv({ cls: "usg-font-note", text: t("fonts.loading") });
+      const box = live.createDiv({ cls: "usg-font-box is-pending" });
+      const editor = box.createEl("textarea", { cls: "usg-font-editor", attr: { rows: "2", spellcheck: "false", placeholder: t("fonts.samplePlaceholder") } });
       editor.value = this.text(f);
-      const ladder = live.createDiv({ cls: "usg-font-ladder" });
+      const ladder = box.createDiv({ cls: "usg-font-ladder" });
       const rows: HTMLElement[] = [];
       for (const size of SIZES) {
         const row = ladder.createDiv({ cls: "usg-font-row" });
@@ -292,8 +295,8 @@ export class FontsPane {
       const weights = f.weights.length > 1 ? f.weights : [];
       const wrows: HTMLElement[] = [];
       if (weights.length) {
-        live.createDiv({ cls: "usg-facet-title", text: t("fonts.weights") });
-        const wl = live.createDiv({ cls: "usg-font-ladder" });
+        box.createDiv({ cls: "usg-facet-title", text: t("fonts.weights") });
+        const wl = box.createDiv({ cls: "usg-font-ladder" });
         for (const w of weights) {
           const row = wl.createDiv({ cls: "usg-font-row" });
           row.createSpan({ cls: "usg-num", text: String(w) });
@@ -302,18 +305,19 @@ export class FontsPane {
           wrows.push(line);
         }
       }
-      live.createDiv({ cls: "usg-facet-title", text: t("fonts.glyphs") });
-      const glyphs = live.createDiv({ cls: "usg-font-glyphs", text: GLYPHS_LATIN + (f.scripts.some((s) => /^(zh|ja|ko)/.test(s)) ? `\n${GLYPHS_CJK}` : "") });
-      const state = live.createDiv({ cls: "usg-font-note", text: t("fonts.loading") });
+      box.createDiv({ cls: "usg-facet-title", text: t("fonts.glyphs") });
+      const glyphs = box.createDiv({ cls: "usg-font-glyphs", text: GLYPHS_LATIN + (f.scripts.some((s) => /^(zh|ja|ko)/.test(s)) ? `\n${GLYPHS_CJK}` : "") });
       const doc = body.doc;
       const apply = async () => {
         const text = editor.value + glyphs.getText() + f.title;
         const alias = await this.loader.ensure(doc, f, text);
         if (!alias) {
+          box.remove();
           state.setText(installedOnly(f) ? t(f.source === "link" ? "fonts.linkOnlyLong" : "fonts.notInstalledLong") : t("fonts.loadFailed"));
           return;
         }
         state.remove();
+        box.removeClass("is-pending");
         for (const el of [editor, ...rows, glyphs]) el.style.fontFamily = `"${alias}"`;
         for (const el of wrows) {
           el.style.fontFamily = `"${alias}"`;

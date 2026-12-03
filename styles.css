@@ -1304,3 +1304,11 @@
 .ui-shelf-font-hint {
   margin-bottom: 8px;
 }
+.usg-font-box {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.usg-font-box.is-pending {
+  display: none;
+}

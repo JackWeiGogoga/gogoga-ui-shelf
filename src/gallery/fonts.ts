@@ -3,7 +3,10 @@ import { t } from "../i18n";
 import { icon } from "../icon";
 import { AddFontModal } from "../fonts/add-modal";
 import { FontLoader } from "../fonts/loader";
-import { listFonts, saveSiteShots, setCover, type Font } from "../fonts/notes";
+import { addUse, listFonts, removeUse, saveSiteShots, setCover, type Font, type FontUse } from "../fonts/notes";
+import { AddUseModal } from "../fonts/use-modal";
+import { readSite, sitesRoot } from "../sites/notes";
+import { hostOf } from "../sites/url";
 import { canCapture, captureSite } from "../sites/capture";
 import { installedOnly, snippet, type Category } from "../fonts/sources";
 import { drawSpecimen, sampleFor } from "../fonts/specimen";
@@ -73,7 +76,7 @@ export class FontsPane {
     }
     const words = this.host.query().toLowerCase().split(/\s+/).filter(Boolean);
     if (!words.length) return true;
-    const hay = [f.title, f.family, f.series, f.designer, f.license, f.like, catLabel(f.category), ...f.scripts.map(scriptLabel), ...f.tags].join(" ").toLowerCase();
+    const hay = [f.title, f.family, f.series, f.designer, f.license, f.like, catLabel(f.category), ...f.scripts.map(scriptLabel), ...f.tags, ...f.uses.map((u) => `${u.label} ${u.url}`)].join(" ").toLowerCase();
     return words.every((w) => hay.includes(w));
   }
 
@@ -243,8 +246,8 @@ export class FontsPane {
     const i = this.filtered.findIndex((x) => x.path === path);
     const f = this.filtered[i];
     if (!f) return "";
-    const { cover, shots, ...rest } = f;
-    return JSON.stringify([i, this.filtered.length, rest, cover?.path, shots.map((x) => x.path), capturing.has(path)]);
+    const { cover, shots, uses, ...rest } = f;
+    return JSON.stringify([i, this.filtered.length, rest, cover?.path, shots.map((x) => x.path), uses.map((u) => [u.raw, u.label, u.url, u.note?.path]), capturing.has(path)]);
   }
 
   peekChanged(path: string): boolean {
@@ -299,6 +302,8 @@ export class FontsPane {
       menu.addItem((m) => m.setTitle(t("sites.fromFile")).setIcon("lucide-folder-open").onClick(() => this.fromFile(f.path)));
       menu.showAtMouseEvent(e);
     });
+
+    this.renderUses(body, f);
 
     const live = body.createDiv({ cls: "usg-font-live" });
     if (!FontLoader.loadable(f)) {
@@ -382,6 +387,60 @@ export class FontsPane {
           if (n === 0) show(this.host.app.vault.getResourcePath(x), b);
         });
       } else show(imgs[0] ? this.host.app.vault.getResourcePath(imgs[0]) : f.coverUrl);
+    }
+  }
+
+  /**
+   * 「用在哪」：笔记 used_in 里记的，加上网站收藏里链接到这个字体的网站。
+   * 网站收藏的显示截图，点开去网址；只有网址的点开去网址；一句话的只显示。
+   */
+  private renderUses(body: HTMLElement, f: Font): void {
+    const { app } = this.host;
+    const uses: (FontUse & { linked?: boolean })[] = [...f.uses];
+    // 网站收藏里提到这个字体的（笔记里写了 [[字体]]）
+    const root = `${sitesRoot(this.host.plugin.data.sitesFolder)}/`;
+    for (const [from, links] of Object.entries(app.metadataCache.resolvedLinks)) {
+      if (!from.startsWith(root) || !links[f.path] || uses.some((u) => u.note?.path === from)) continue;
+      const note = app.vault.getAbstractFileByPath(from);
+      const site = note instanceof TFile ? readSite(app, note) : null;
+      if (site && note instanceof TFile) uses.push({ raw: "", label: site.title, url: site.url, note, linked: true });
+    }
+    const sec = body.createDiv({ cls: "usg-font-uses" });
+    const head = sec.createDiv({ cls: "usg-font-uses-head" });
+    head.createDiv({ cls: "usg-facet-title", text: t("fonts.usedIn") });
+    const add = head.createEl("button", { cls: "usg-ghost usg-font-uses-add" });
+    icon(add.createSpan(), "plus");
+    add.createSpan({ text: t("fonts.usedInAdd") });
+    add.addEventListener("click", () => {
+      const file = this.file(f);
+      if (file) new AddUseModal(app, this.host.plugin.data.sitesFolder, (raw) => void addUse(app, file, raw)).open();
+    });
+    if (!uses.length) {
+      sec.createDiv({ cls: "usg-font-note", text: t("fonts.usedInEmpty") });
+      return;
+    }
+    const list = sec.createDiv({ cls: "usg-font-uses-list" });
+    for (const u of uses) {
+      const site = u.note ? readSite(app, u.note) : null;
+      const row: HTMLElement = list.createEl(u.url || u.note ? "button" : "div", { cls: "usg-font-use" });
+      const thumb = site?.cover ? app.vault.getResourcePath(site.cover) : site?.coverUrl;
+      if (thumb) row.createEl("img", { cls: "usg-font-use-thumb", attr: { src: thumb, alt: "", loading: "lazy", referrerpolicy: "no-referrer" } });
+      else icon(row.createSpan({ cls: "usg-font-use-icon" }), u.url ? "globe" : u.note ? "file-text" : "sparkles");
+      const text = row.createDiv({ cls: "usg-font-use-text" });
+      text.createDiv({ cls: "usg-font-use-label", text: u.label });
+      if (u.url && hostOf(u.url) !== u.label) text.createDiv({ cls: "usg-font-use-host", text: hostOf(u.url) });
+      if (u.url) row.addEventListener("click", () => window.open(u.url));
+      else if (u.note) row.addEventListener("click", () => void app.workspace.getLeaf("tab").openFile(u.note as TFile));
+      row.addEventListener("contextmenu", (e: MouseEvent) => {
+        e.preventDefault();
+        const menu = new Menu();
+        if (u.note) menu.addItem((m) => m.setTitle(t("fonts.openNote")).setIcon("lucide-file-text").onClick(() => void app.workspace.getLeaf("tab").openFile(u.note as TFile)));
+        if (u.raw) {
+          const file = this.file(f);
+          menu.addItem((m) => m.setTitle(t("fonts.usedInRemove")).setIcon("lucide-trash-2").onClick(() => file && void removeUse(app, file, u.raw)));
+        }
+        menu.showAtMouseEvent(e);
+      });
     }
   }
 

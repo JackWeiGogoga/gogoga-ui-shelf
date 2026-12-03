@@ -45,7 +45,54 @@ export interface Font extends FontInfo {
   coverUrl: string;
   /** 其他图片（截下来的官网长图等） */
   shots: TFile[];
+  /** 用在哪些网站、作品（frontmatter used_in，原样保留用户写的） */
+  uses: FontUse[];
 }
+
+/**
+ * 「用在哪」的一条。used_in 里每一项可以写：
+ * - 网址：https://vercel.com
+ * - 文字 + 网址：Vercel 官网 https://vercel.com（或 Markdown 链接 [Vercel 官网](https://vercel.com)）
+ * - 库里笔记的链接：[[Sites/vercel.com]]（网站收藏的话显示它的截图，点开去那个网址）
+ * - 一句话：《流浪地球 2》片名
+ */
+export interface FontUse {
+  /** used_in 里的原文（移除时按它找） */
+  raw: string;
+  label: string;
+  url: string;
+  note: TFile | null;
+}
+
+export function parseUse(app: App, raw: string, from: string): FontUse {
+  const text = raw.trim();
+  const wiki = /^!?\[\[([^\]|]+)(?:\|([^\]]*))?\]\]$/.exec(text);
+  if (wiki) {
+    const note = app.metadataCache.getFirstLinkpathDest(wiki[1].trim(), from);
+    const fm = note ? app.metadataCache.getFileCache(note)?.frontmatter : undefined;
+    const url = typeof fm?.url === "string" ? fm.url.trim() : "";
+    const title = typeof fm?.title === "string" ? fm.title.trim() : "";
+    return { raw, label: wiki[2]?.trim() || title || note?.basename || wiki[1].trim(), url, note };
+  }
+  const md = /^\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)$/.exec(text);
+  if (md) return { raw, label: md[1].trim(), url: md[2], note: null };
+  const m = /(https?:\/\/\S+)$/.exec(text);
+  if (m) {
+    const label = text.slice(0, m.index).replace(/[\s|｜:：\-—]+$/, "").trim();
+    let host = m[1];
+    try {
+      host = new URL(m[1]).host.replace(/^www\./, "");
+    } catch {
+      /* 写错的网址按原样显示 */
+    }
+    return { raw, label: label || host, url: m[1], note: null };
+  }
+  return { raw, label: text, url: "", note: null };
+}
+
+/** 手写的 - [[笔记]] 不加引号时 YAML 读成嵌套数组，这里还原成 [[笔记]] */
+const useText = (v: unknown): string => (Array.isArray(v) && Array.isArray(v[0]) && v.length === 1 && v[0].length === 1 ? `[[${str(v[0][0])}]]` : str(v));
+const usesOf = (v: unknown): string[] => (Array.isArray(v) ? v : [v]).map(useText).filter(Boolean);
 
 const SOURCES: FontSource[] = ["fontsource", "zeoseven", "css", "file", "link", "local"];
 
@@ -93,7 +140,27 @@ export function readFont(app: App, file: TFile): Font | null {
     cover: linked(app, coverRaw, file.path),
     shots: (Array.isArray(fm.screenshots) ? fm.screenshots : [fm.screenshots]).map((x) => linked(app, x, file.path)).filter((x): x is TFile => !!x),
     coverUrl: /^https?:\/\//i.test(coverRaw) ? coverRaw : "",
+    uses: usesOf(fm.used_in).map((x) => parseUse(app, x, file.path)),
   };
+}
+
+/** 往 used_in 里加一条（已经有同样的就不加） */
+export async function addUse(app: App, file: TFile, raw: string): Promise<void> {
+  const v = raw.trim();
+  if (!v) return;
+  await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+    const cur = usesOf(fm.used_in);
+    if (!cur.includes(v)) fm.used_in = [...cur, v];
+  });
+}
+
+/** 从 used_in 里去掉一条 */
+export async function removeUse(app: App, file: TFile, raw: string): Promise<void> {
+  await app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+    const next = usesOf(fm.used_in).filter((x) => x !== raw);
+    if (next.length) fm.used_in = next;
+    else delete fm.used_in;
+  });
 }
 
 /** 同一个字体的判断依据：来源 + id / 地址 */

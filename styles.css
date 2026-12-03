@@ -1446,3 +1446,80 @@
 .usg-font-code .token.class-name, .usg-font-code .token.builtin, .usg-font-code .token.type-definition { color: var(--c-type); }
 .usg-font-code .token.punctuation, .usg-font-code .token.operator { color: var(--c-punct); }
 .usg-font-code .token.property, .usg-font-code .token.attr-name, .usg-font-code .token.lifetime-annotation { color: var(--c-prop); }
+
+/* 字体详情：用在哪 */
+.usg-font-uses {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+.usg-font-uses-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.usg-font-uses-head .usg-facet-title {
+  margin: 0;
+}
+.ui-shelf-gallery .usg-font-uses-add {
+  padding: 2px 8px;
+  font-size: 12px;
+}
+.usg-font-uses-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 8px;
+}
+.ui-shelf-gallery .usg-font-use {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: auto;
+  min-width: 0;
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--usg-border);
+  border-radius: 10px;
+  background: var(--usg-card);
+  box-shadow: none;
+  color: var(--usg-text);
+  text-align: left;
+  font-weight: normal;
+}
+.ui-shelf-gallery button.usg-font-use {
+  cursor: pointer;
+}
+.ui-shelf-gallery button.usg-font-use:hover {
+  border-color: var(--usg-accent);
+}
+.usg-font-use-thumb {
+  flex: none;
+  width: 56px;
+  height: 35px;
+  border-radius: 5px;
+  object-fit: cover;
+  object-position: top;
+  border: 1px solid var(--usg-border);
+}
+.usg-font-use-icon {
+  flex: none;
+  display: inline-flex;
+  color: var(--usg-muted);
+}
+.usg-font-use-text {
+  min-width: 0;
+}
+.usg-font-use-label {
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.usg-font-use-host {
+  color: var(--usg-muted);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

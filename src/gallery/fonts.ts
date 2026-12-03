@@ -97,7 +97,7 @@ export class FontsPane {
   }
 
   private text(f: Font): string {
-    return this.host.sample().text || sampleFor(f.scripts);
+    return this.host.sample().text || sampleFor(f.scripts, f.category);
   }
 
   dispose(): void {
@@ -209,7 +209,7 @@ export class FontsPane {
     if (!file || drawing.has(f.path)) return;
     drawing.add(f.path);
     try {
-      const data = await drawSpecimen(doc, alias, f.title, f.scripts);
+      const data = await drawSpecimen(doc, alias, f.title, f.scripts, f.category);
       if (data) await setCover(this.host.app, this.host.plugin.data.fontsFolder, file, "webp", data, true);
     } catch (e) {
       console.warn("[ui-shelf] specimen", f.path, e);

@@ -7,7 +7,8 @@ import { isCjk } from "./sources";
 export const DEFAULT_SAMPLE_ZH = "风起时，花落无声。月下独行，山水相映。";
 export const DEFAULT_SAMPLE_EN = "The quick brown fox jumps over the lazy dog.";
 
-export const sampleFor = (scripts: string[]): string => (isCjk(scripts) ? DEFAULT_SAMPLE_ZH : DEFAULT_SAMPLE_EN);
+/** 默认样例：中文字体用中文；等宽字体主要写代码，一律用英文，好横向比较 */
+export const sampleFor = (scripts: string[], category = ""): string => (category !== "mono" && isCjk(scripts) ? DEFAULT_SAMPLE_ZH : DEFAULT_SAMPLE_EN);
 
 const W = 960;
 const H = 600;
@@ -38,8 +39,8 @@ function wrap(ctx: CanvasRenderingContext2D, text: string, width: number, lines:
   return out;
 }
 
-export async function drawSpecimen(doc: Document, alias: string, title: string, scripts: string[]): Promise<ArrayBuffer | null> {
-  const sample = sampleFor(scripts);
+export async function drawSpecimen(doc: Document, alias: string, title: string, scripts: string[], category = ""): Promise<ArrayBuffer | null> {
+  const sample = sampleFor(scripts, category);
   const latin = isCjk(scripts) ? "Aa Bb Cc 0123456789" : "Aa Bb Cc Dd Ee 0123456789";
   await doc.fonts.load(`400 96px "${alias}"`, title + sample + latin).catch(() => []);
   // 不挂进页面的画布；用的字体是在 doc 里注册的，主窗口和弹出窗口里画都一样

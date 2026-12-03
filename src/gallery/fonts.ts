@@ -62,10 +62,11 @@ export class FontsPane {
       if (kind === "script" && !f.scripts.includes(value)) return false;
       if (kind === "lic" && licKey(f) !== value) return false;
       if (kind === "tag" && !f.tags.includes(value)) return false;
+      if (kind === "series" && f.series !== value) return false;
     }
     const words = this.host.query().toLowerCase().split(/\s+/).filter(Boolean);
     if (!words.length) return true;
-    const hay = [f.title, f.family, f.designer, f.license, f.like, catLabel(f.category), ...f.scripts.map(scriptLabel), ...f.tags].join(" ").toLowerCase();
+    const hay = [f.title, f.family, f.series, f.designer, f.license, f.like, catLabel(f.category), ...f.scripts.map(scriptLabel), ...f.tags].join(" ").toLowerCase();
     return words.every((w) => hay.includes(w));
   }
 
@@ -77,6 +78,11 @@ export class FontsPane {
       this.host.facet(el, heading, rows, this.host.tag(), pool.length, (id) => this.host.setTag(id));
     };
     const cats = [...new Set(this.all.map((f) => f.category).filter(Boolean))];
+    // 系列：至少两款才列出来
+    const counts = new Map<string, number>();
+    for (const f of this.all) if (f.series) counts.set(f.series, (counts.get(f.series) ?? 0) + 1);
+    const series = [...counts].filter(([, n]) => n >= 2).map(([s]) => `series:${s}`);
+    group(t("fonts.series"), series, (id) => id.slice(7), (f, id) => `series:${f.series}` === id);
     group(t("fonts.category"), cats.map((c) => `cat:${c}`), (id) => catLabel(id.slice(4) as Category), (f, id) => `cat:${f.category}` === id);
     const scripts = [...new Set(this.all.flatMap((f) => f.scripts))].filter((s) => SCRIPT_KEY[s]);
     group(t("fonts.script"), scripts.map((s) => `script:${s}`), (id) => scriptLabel(id.slice(7)), (f, id) => f.scripts.includes(id.slice(7)));
@@ -89,6 +95,7 @@ export class FontsPane {
     if (filter.startsWith("cat:")) return catLabel(filter.slice(4) as Category);
     if (filter.startsWith("script:")) return scriptLabel(filter.slice(7));
     if (filter.startsWith("lic:")) return licLabel(filter.slice(4));
+    if (filter.startsWith("series:")) return filter.slice(7);
     return filter.replace(/^ui\/[^/]+\//, "");
   }
 
@@ -252,6 +259,7 @@ export class FontsPane {
     if (f.like) head.createDiv({ cls: "usg-site-like", text: f.like });
     const meta = head.createDiv({ cls: "usg-head-meta" });
     meta.createSpan({ cls: `usg-pill usg-lic is-${licKey(f)}`, text: licLabel(licKey(f)) });
+    if (f.series) meta.createSpan({ cls: "usg-pill", text: t("fonts.seriesPill", { name: f.series }) });
     if (f.license) meta.createSpan({ cls: "usg-pill", text: f.license });
     if (f.category) meta.createSpan({ cls: "usg-pill", text: catLabel(f.category) });
     for (const s of shownScripts(f)) meta.createSpan({ cls: "usg-pill", text: scriptLabel(s) });

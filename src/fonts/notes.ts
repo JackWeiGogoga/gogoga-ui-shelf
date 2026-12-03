@@ -6,7 +6,37 @@ import { normalizePath, TFile, type App } from "obsidian";
 import { safeName } from "../core/notes";
 import { categoryOf, guessScripts, type Commercial, type FontInfo, type FontSource } from "./sources";
 
+/**
+ * 字体系列：同一家 / 同一个家族的几款归在一起（思源黑体 + 思源宋体、方正四款…）。
+ * 笔记里写了 series 就用它；没写按名字认。认不出的不算系列。
+ */
+const SERIES: [RegExp, string][] = [
+  [/^(思源|Noto\b)/i, "思源 / Noto"],
+  [/^方正/, "方正"],
+  [/^站酷|^ZCOOL/i, "站酷"],
+  [/^霞鹜|^LXGW/i, "霞鹜"],
+  [/^獅尾|^狮尾|^Swei\b/i, "獅尾"],
+  [/^IBM Plex\b/i, "IBM Plex"],
+  [/^Source (Sans|Serif|Code)\b/i, "Adobe Source"],
+  [/^(Cascadia|Caskaydia)\b/i, "Cascadia"],
+  [/^Operator\b/i, "Operator"],
+  [/^Fira\b/i, "Fira"],
+  [/^Geist\b/i, "Geist"],
+  [/^JetBrains\b/i, "JetBrains"],
+  [/^Input\b/i, "Input"],
+  [/（(SimSun|SimHei|KaiTi)）|^中易/i, "中易（Windows）"],
+];
+export const seriesOf = (...names: string[]): string => {
+  for (const n of names) {
+    const hit = SERIES.find(([re]) => re.test(n.trim()));
+    if (hit) return hit[1];
+  }
+  return "";
+};
+
 export interface Font extends FontInfo {
+  /** 系列（见 SERIES），空 = 不属于哪个系列 */
+  series: string;
   path: string;
   created: string;
   like: string;
@@ -56,6 +86,7 @@ export function readFont(app: App, file: TFile): Font | null {
     commercial: commercial(fm.commercial),
     created: str(fm.created),
     like: str(fm.like),
+    series: str(fm.series) || seriesOf(title, str(fm.family)),
     tags: list(fm.tags),
     cover: linked(app, coverRaw, file.path),
     coverUrl: /^https?:\/\//i.test(coverRaw) ? coverRaw : "",

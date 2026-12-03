@@ -1312,3 +1312,101 @@
 .usg-font-box.is-pending {
   display: none;
 }
+
+/* 等宽字体详情页的代码区块：颜色自己定，不跟 Obsidian 主题（深浅单独切） */
+.usg-font-code {
+  --c-bg: #fbfbfa; --c-fg: #24292f; --c-line: #a8adb4; --c-border: var(--usg-border);
+  --c-comment: #6e7781; --c-keyword: #cf222e; --c-string: #0a3069; --c-number: #0550ae;
+  --c-fn: #8250df; --c-type: #953800; --c-punct: #57606a; --c-prop: #116329;
+  overflow: hidden;
+  border: 1px solid var(--c-border);
+  border-radius: 12px;
+  background: var(--c-bg);
+  color: var(--c-fg);
+}
+.usg-font-code.is-dark {
+  --c-bg: #16181d; --c-fg: #d6dae0; --c-line: #4b5160; --c-border: #2a2e36;
+  --c-comment: #7a8394; --c-keyword: #ff7b72; --c-string: #a5d6ff; --c-number: #79c0ff;
+  --c-fn: #d2a8ff; --c-type: #ffa657; --c-punct: #9aa3b1; --c-prop: #7ee787;
+}
+.usg-font-code-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--c-border);
+}
+.usg-font-code-bar .usg-layout {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--c-border);
+  border-radius: 9px;
+}
+.usg-font-code .usg-layout-btn,
+.ui-shelf-gallery .usg-font-code .usg-ghost {
+  color: var(--c-punct);
+}
+.usg-font-code .usg-layout-btn.is-active {
+  background: color-mix(in srgb, var(--c-fg) 12%, transparent);
+  color: var(--c-fg);
+}
+.ui-shelf-gallery .usg-font-code-toggle {
+  border-color: var(--c-border);
+  background: transparent;
+  opacity: 0.6;
+}
+.ui-shelf-gallery .usg-font-code-toggle.is-on {
+  opacity: 1;
+  color: var(--c-fg);
+}
+.usg-font-code-view {
+  display: flex;
+  overflow: auto;
+  font-size: 14.5px;
+  line-height: 1.65;
+}
+/* 字体在根元素上设，代码和行号都继承（盖过 Obsidian 给 pre / code 的等宽字体） */
+.usg-font-code pre,
+.usg-font-code code,
+.usg-font-code-confuse {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-family: inherit !important;
+  font-size: inherit;
+  white-space: pre;
+  tab-size: 4;
+}
+.usg-font-code-gutter {
+  flex: none;
+  padding: 14px 10px 14px 14px !important;
+  color: var(--c-line) !important;
+  text-align: right;
+  user-select: none;
+}
+.usg-font-code-pre {
+  flex: 1;
+  padding: 14px 16px 14px 4px !important;
+}
+.usg-font-code.no-liga {
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0;
+}
+.usg-font-code-confuse {
+  padding: 10px 16px !important;
+  border-top: 1px solid var(--c-border) !important;
+  font-size: 17px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.usg-font-code .token.comment, .usg-font-code .token.prolog, .usg-font-code .token.doc-comment { color: var(--c-comment); font-style: italic; }
+.usg-font-code .token.keyword, .usg-font-code .token.important, .usg-font-code .token.operator.arrow { color: var(--c-keyword); }
+.usg-font-code .token.string, .usg-font-code .token.template-string, .usg-font-code .token.char, .usg-font-code .token.triple-quoted-string { color: var(--c-string); }
+.usg-font-code .token.number, .usg-font-code .token.boolean, .usg-font-code .token.constant { color: var(--c-number); }
+.usg-font-code .token.function, .usg-font-code .token.decorator, .usg-font-code .token.macro { color: var(--c-fn); }
+.usg-font-code .token.class-name, .usg-font-code .token.builtin, .usg-font-code .token.type-definition { color: var(--c-type); }
+.usg-font-code .token.punctuation, .usg-font-code .token.operator { color: var(--c-punct); }
+.usg-font-code .token.property, .usg-font-code .token.attr-name, .usg-font-code .token.lifetime-annotation { color: var(--c-prop); }

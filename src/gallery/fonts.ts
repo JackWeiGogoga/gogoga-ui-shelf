@@ -6,6 +6,7 @@ import { FontLoader } from "../fonts/loader";
 import { listFonts, setCover, type Font } from "../fonts/notes";
 import { installedOnly, snippet, type Category } from "../fonts/sources";
 import { drawSpecimen, sampleFor } from "../fonts/specimen";
+import { codeText, renderCodeSample } from "./code-sample";
 import type { SitesHost } from "./sites";
 
 const IMAGE_EXT: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif", "image/avif": "avif" };
@@ -285,6 +286,13 @@ export class FontsPane {
       const box = live.createDiv({ cls: "usg-font-box is-pending" });
       const editor = box.createEl("textarea", { cls: "usg-font-editor", attr: { rows: "2", spellcheck: "false", placeholder: t("fonts.samplePlaceholder") } });
       editor.value = this.text(f);
+      // 等宽字体主要写代码：先看它在高亮代码里的样子
+      let code: HTMLElement | null = null;
+      if (f.category === "mono") {
+        box.createDiv({ cls: "usg-facet-title", text: t("fonts.code") });
+        code = renderCodeSample(box, !!body.closest(".ui-shelf-gallery")?.hasClass("is-dark"));
+        box.createDiv({ cls: "usg-facet-title", text: t("fonts.sizes") });
+      }
       const ladder = box.createDiv({ cls: "usg-font-ladder" });
       const rows: HTMLElement[] = [];
       for (const size of SIZES) {
@@ -309,7 +317,7 @@ export class FontsPane {
       const glyphs = box.createDiv({ cls: "usg-font-glyphs", text: GLYPHS_LATIN + (f.scripts.some((s) => /^(zh|ja|ko)/.test(s)) ? `\n${GLYPHS_CJK}` : "") });
       const doc = body.doc;
       const apply = async () => {
-        const text = editor.value + glyphs.getText() + f.title;
+        const text = editor.value + glyphs.getText() + f.title + (code ? codeText() : "");
         const alias = await this.loader.ensure(doc, f, text);
         if (!alias) {
           box.remove();
@@ -318,7 +326,7 @@ export class FontsPane {
         }
         state.remove();
         box.removeClass("is-pending");
-        for (const el of [editor, ...rows, glyphs]) el.style.fontFamily = `"${alias}"`;
+        for (const el of [editor, ...rows, glyphs, ...(code ? [code] : [])]) el.style.fontFamily = `"${alias}"`;
         for (const el of wrows) {
           el.style.fontFamily = `"${alias}"`;
           void this.loader.ensure(doc, f, editor.value, Number(el.dataset.weight));

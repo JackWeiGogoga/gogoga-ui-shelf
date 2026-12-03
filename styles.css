@@ -300,10 +300,41 @@
   margin: 0;
   accent-color: var(--usg-accent);
 }
-.usg-facet-head {
+.ui-shelf-gallery .usg-facet-head {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 4px;
+  width: calc(100% - 8px);
+  height: auto;
   margin: 0 4px 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
   color: var(--usg-faint);
   font-size: 12px;
+  cursor: pointer;
+}
+.ui-shelf-gallery .usg-facet-head:hover {
+  color: var(--usg-muted);
+}
+.usg-facet-chevron {
+  display: flex;
+  transition: transform 0.15s ease;
+}
+.usg-facet-chevron svg {
+  width: 12px;
+  height: 12px;
+}
+.usg-facet.is-collapsed .usg-facet-chevron {
+  transform: rotate(-90deg);
+}
+/* 折起来：只留正在生效的那一项 */
+.usg-facet.is-collapsed .usg-facet-row:not(.is-active),
+.usg-facet.is-collapsed .usg-facet-row.is-active:first-child {
+  display: none;
 }
 .usg-facet-list {
   display: flex;
@@ -888,6 +919,11 @@
   .usg-facet-head,
   .usg-foot {
     display: none;
+  }
+  /* 窄屏时组名不显示，折叠也就不生效 */
+  .usg-facet.is-collapsed .usg-facet-row:not(.is-active),
+  .usg-facet.is-collapsed .usg-facet-row.is-active:first-child {
+    display: flex;
   }
   .usg-facet-list {
     flex-direction: row;

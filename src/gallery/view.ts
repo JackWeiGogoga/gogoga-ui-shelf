@@ -54,6 +54,8 @@ interface State {
   /** 字体页的样例文字（空 = 各用默认样例）和字号 */
   fontText: string;
   fontSize: number;
+  /** 侧栏里折叠起来的筛选组（页面:组名） */
+  collapsed: string[];
 }
 
 const PAGE = 24;
@@ -62,7 +64,7 @@ const TILE_WIDTH = 600;
 /** 网格里一次最多同时开始加载几个预览，其余排队 */
 const MOUNT_BATCH = 3;
 
-export const DEFAULT_STATE: State = { query: "", lib: "", type: "", freeOnly: false, theme: "auto", view: "grid", mode: "components", siteTag: "", fontTag: "", fontText: "", fontSize: 36 };
+export const DEFAULT_STATE: State = { query: "", lib: "", type: "", freeOnly: false, theme: "auto", view: "grid", mode: "components", siteTag: "", fontTag: "", fontText: "", fontSize: 36, collapsed: [] };
 
 /** frontmatter 里的值转字符串：只认字符串 / 数字，其他（日期被 YAML 解析成对象等）用后备值 */
 const str = (v: unknown, fallback: string): string => (typeof v === "string" || typeof v === "number" ? String(v) : fallback);
@@ -190,6 +192,7 @@ export class GalleryView extends TextFileView {
       ...pick("fontTag", isStr),
       ...pick("fontText", isStr),
       ...pick("fontSize", (v) => typeof v === "number" && v >= 12 && v <= 160),
+      ...pick("collapsed", (v) => Array.isArray(v) && v.every(isStr)),
     };
     if (!this.listEl) return;
     this.loadPanes();
@@ -528,7 +531,18 @@ export class GalleryView extends TextFileView {
     all?: number,
   ): void {
     const box = parent.createDiv({ cls: "usg-facet" });
-    box.createDiv({ cls: "usg-facet-head", text: heading });
+    // 点组名折叠 / 展开；折起来时如果这组正在筛选，还显示选中的那一项
+    const key = `${this.state.mode}:${heading}`;
+    const folded = this.state.collapsed.includes(key);
+    box.toggleClass("is-collapsed", folded);
+    const head = box.createEl("button", { cls: "usg-facet-head", attr: { "aria-expanded": String(!folded) } });
+    icon(head.createSpan({ cls: "usg-facet-chevron" }), "chevron-down");
+    head.createSpan({ text: heading });
+    head.addEventListener("click", () => {
+      this.state.collapsed = folded ? this.state.collapsed.filter((k) => k !== key) : [...this.state.collapsed, key];
+      this.renderSideCounts();
+      this.requestSave();
+    });
     const list = box.createDiv({ cls: "usg-facet-list" });
     const total = rows.reduce((a, r) => a + r.n, 0);
     const row = (id: string, label: string, n: number) => {

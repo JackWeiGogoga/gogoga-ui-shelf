@@ -292,7 +292,8 @@ export async function fetchInfo(p: Parsed, name = ""): Promise<FontInfo> {
       homepage: `https://fontsource.org/fonts/${d.id}`,
       license,
       licenseUrl: licenseUrl(license),
-      category: categoryOf(d.category),
+      // Fontsource 有时把编程字体归成 sans-serif（如 Cascadia Code）：名字带 Mono / Code 的算等宽
+      category: /\b(mono|code)\b/i.test(d.family) ? "mono" : categoryOf(d.category),
       scripts: scriptsOf(d.subsets),
       weights: d.weights,
       commercial: commercialOf(license),
